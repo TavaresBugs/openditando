@@ -134,6 +134,35 @@ pub fn words_path() -> PathBuf {
     config_dir().join("words.json")
 }
 
+pub fn shortcut_path() -> PathBuf {
+    config_dir().join("shortcut")
+}
+
+pub fn catalog_stamp_path() -> PathBuf {
+    state_dir().join("catalog.stamp")
+}
+
+pub fn packs_dir() -> PathBuf {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home_path().join(".local/share"))
+        .join("ditando/models")
+}
+
+pub fn hyprctl_path() -> Option<PathBuf> {
+    if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
+        return None;
+    }
+    if std::env::var_os("DITANDO_NO_HYPRCTL").is_some() {
+        return None;
+    }
+    find_in_path("hyprctl")
+}
+
+pub fn hyprland_active() -> bool {
+    hyprctl_path().is_some()
+}
+
 pub fn ensure_parent(path: &Path) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {

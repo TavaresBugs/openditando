@@ -1,18 +1,40 @@
 //! Application shell mirroring `app/ui/App.qml` + `app/src/Main.qml`.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rune::{Cx, El, Key, KeyEvent, Pixels, TextEdit, Tx, col, el, row, text};
+use rune::{Cx, El, Key, KeyEvent, Pixels, TextEdit, Tx, Waker, col, el, row, text};
 use rune_kit::SelectState;
 
 use crate::logic::{DayStats, HistoryEntry, WordEntry};
+use crate::platform::desktop;
 use crate::platform::i18n::Translator;
+use crate::platform::live::{LiveWatcher, WatchKind, WatchTargets};
 use crate::platform::microphones::Microphone;
-use crate::service::{AppService, DataPaths, ModelInfo};
+use crate::platform::single_instance::SingleInstance;
+use crate::service::{
+    AppService, DataPaths, FoundModel, LanguagePack, ModelInfo, PackLang, SuggestedPack,
+};
 use crate::theme;
 use crate::ui::brand_logo::{brand_logo, load_brand_logo};
 use crate::ui::icons::{IconName, icon};
 use crate::ui::{home_page, models_page, settings_page, words_page};
+
+static SINGLE_INSTANCE_SOCK: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
+
+pub fn configure_single_instance_socket(sock: PathBuf) {
+    let slot = SINGLE_INSTANCE_SOCK.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = slot.lock() {
+        *guard = Some(sock);
+    }
+}
+
+fn take_single_instance_socket() -> Option<PathBuf> {
+    SINGLE_INSTANCE_SOCK
+        .get()
+        .and_then(|m| m.lock().ok().and_then(|mut g| g.take()))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Page {
@@ -40,15 +62,24 @@ pub struct AppState {
     pub service: AppService,
     pub logo: Pixels,
     pub now_ms: i64,
+    pub now_s: f64,
+    pub is_demo: bool,
+
+    // Live runtime handles (not active in demo / headless snapshot mode)
+    pub live_watcher: Option<LiveWatcher>,
+    pub single_instance: Option<SingleInstance>,
 
     // UI transient state
     pub search_query: TextEdit,
     pub search_focused: bool,
     pub heatmap_width: f32,
+    pub hovered_heatmap_idx: Option<usize>,
     pub expanded_history_key: Option<String>,
     pub word_input: TextEdit,
     pub heard_input: TextEdit,
     pub editing_word_index: Option<usize>,
+    pub editing_word_before: Option<String>,
+    pub word_error: String,
     pub model_target_input: TextEdit,
     pub model_name_input: TextEdit,
     pub model_field_input: TextEdit,
@@ -67,8 +98,26 @@ pub struct AppState {
     pub shortcut_anchor_key: String,
     pub captured_shortcut_keys: Vec<String>,
     pub shortcut_validation_reason: String,
+    pub shortcut_conflict_desc: String,
+    pub shortcut_feedback: String,
+    pub shortcut_feedback_error: bool,
+    pub shortcut_feedback_deadline: Option<f64>,
     pub confirm_clear_history: bool,
     pub pending_retention: Option<(String, usize)>,
+
+    // Confirm-in-place (`UiButton.confirmInPlace`) & copy feedback timers
+    pub confirm_delete_key: Option<String>,
+    pub confirm_delete_deadline: Option<f64>,
+    pub copied_key: Option<String>,
+    pub copied_deadline: Option<f64>,
+
+    // Spotlight radial hover light `(button_key, local_x, local_y)`
+    pub spotlight: Option<(String, f32, f32)>,
+
+    // Elastic segmented highlight (`UiHighlight` lead/lag "a gota")
+    pub seg_from_idx: usize,
+    pub seg_to_idx: usize,
+    pub seg_anim_start: Option<f64>,
 }
 
 fn load_logo() -> Pixels {
@@ -84,20 +133,34 @@ fn now_epoch_ms() -> i64 {
 }
 
 impl AppState {
-    pub fn new_real(initial_page: Page) -> Self {
+    fn base_state(
+        initial_page: Page,
+        tr: Translator,
+        service: AppService,
+        now_ms: i64,
+        is_demo: bool,
+    ) -> Self {
+        let seg_idx = if service.settings.edge == "top" { 0 } else { 1 };
         Self {
             page: initial_page,
-            tr: Translator::load_default(),
-            service: AppService::load_default(),
+            tr,
+            service,
             logo: load_logo(),
-            now_ms: now_epoch_ms(),
+            now_ms,
+            now_s: 0.0,
+            is_demo,
+            live_watcher: None,
+            single_instance: None,
             search_query: TextEdit::default(),
             search_focused: false,
             heatmap_width: 680.0,
+            hovered_heatmap_idx: None,
             expanded_history_key: None,
             word_input: TextEdit::default(),
             heard_input: TextEdit::default(),
             editing_word_index: None,
+            editing_word_before: None,
+            word_error: String::new(),
             model_target_input: TextEdit::default(),
             model_name_input: TextEdit::default(),
             model_field_input: TextEdit::default(),
@@ -116,9 +179,31 @@ impl AppState {
             shortcut_anchor_key: "shortcut-control".into(),
             captured_shortcut_keys: Vec::new(),
             shortcut_validation_reason: String::new(),
+            shortcut_conflict_desc: String::new(),
+            shortcut_feedback: String::new(),
+            shortcut_feedback_error: false,
+            shortcut_feedback_deadline: None,
             confirm_clear_history: false,
             pending_retention: None,
+            confirm_delete_key: None,
+            confirm_delete_deadline: None,
+            copied_key: None,
+            copied_deadline: None,
+            spotlight: None,
+            seg_from_idx: seg_idx,
+            seg_to_idx: seg_idx,
+            seg_anim_start: None,
         }
+    }
+
+    pub fn new_real(initial_page: Page) -> Self {
+        Self::base_state(
+            initial_page,
+            Translator::load_default(),
+            AppService::load_default(),
+            now_epoch_ms(),
+            false,
+        )
     }
 
     /// Rich deterministic sample dataset for side-by-side headless comparison with Qt screenshots.
@@ -136,9 +221,13 @@ impl AppState {
             words: temp.join("words.json"),
             history: temp.join("history.json"),
             days: temp.join("days.json"),
+            shortcut: temp.join("shortcut"),
+            catalog_stamp: temp.join("catalog.stamp"),
             models_dir: temp.join("models"),
+            packs_dir: temp.join("packs"),
         };
         let mut service = AppService::load(paths, false);
+        service.engine_path = temp.join("missing-engine");
         service.microphones = vec![
             Microphone {
                 name: "shure_mv7".into(),
@@ -220,47 +309,213 @@ impl AppState {
             Vec::new()
         };
 
-        Self {
-            page: initial_page,
-            tr: Translator::for_language("pt-BR".into(), temp.join("language")),
+        Self::base_state(
+            initial_page,
+            Translator::for_language("pt-BR".into(), temp.join("language")),
             service,
-            logo: load_logo(),
             now_ms,
-            search_query: TextEdit::default(),
-            search_focused: false,
-            heatmap_width: 680.0,
-            expanded_history_key: None,
-            word_input: TextEdit::default(),
-            heard_input: TextEdit::default(),
-            editing_word_index: None,
-            model_target_input: TextEdit::default(),
-            model_name_input: TextEdit::default(),
-            model_field_input: TextEdit::default(),
-            model_key_input: TextEdit::default(),
-            copied_agent_prompt: false,
-            formats_open: false,
-            tinyasr_languages_open: false,
-            tinyasr_lang_filter: TextEdit::default(),
-            tinyasr_filter_focused: false,
-            mic_open: SelectState::default(),
-            retention_open: SelectState::default(),
-            settings_mic_menu_open: false,
-            settings_ret_menu_open: false,
-            home_mic_menu_open: false,
-            recording_shortcut: false,
-            shortcut_anchor_key: "shortcut-control".into(),
-            captured_shortcut_keys: Vec::new(),
-            shortcut_validation_reason: String::new(),
-            confirm_clear_history: false,
-            pending_retention: None,
+            true,
+        )
+    }
+
+    pub fn new_demo_first_use() -> Self {
+        let mut s = Self::new_demo_with_options(Page::Home, false);
+        s.service.packs = vec![LanguagePack {
+            id: "tinyasr-en-es-it-pt".into(),
+            file: "en-es-it-pt.tzf".into(),
+            installed: false,
+            bytes: 38_016_698,
+            downloaded: 0,
+            state: "missing".into(),
+            languages: vec![
+                PackLang {
+                    code: "pt".into(),
+                    name: "Portuguese".into(),
+                },
+                PackLang {
+                    code: "en".into(),
+                    name: "English".into(),
+                },
+                PackLang {
+                    code: "es".into(),
+                    name: "Spanish".into(),
+                },
+                PackLang {
+                    code: "it".into(),
+                    name: "Italian".into(),
+                },
+            ],
+        }];
+        s.service.suggested = Some(SuggestedPack {
+            id: "tinyasr-en-es-it-pt".into(),
+            file: "en-es-it-pt.tzf".into(),
+            language: "pt".into(),
+            languages: vec!["pt".into(), "en".into(), "es".into(), "it".into()],
+            size: 38_016_698,
+            total_size: 38_016_698,
+            downloaded: 0,
+            state: "missing".into(),
+        });
+        s.service.history.clear();
+        s
+    }
+
+    pub fn new_demo_models_full() -> Self {
+        let mut s = Self::new_demo_with_options(Page::Models, true);
+        s.service.packs = vec![
+            LanguagePack {
+                id: "tinyasr-en-es-it-pt".into(),
+                file: "en-es-it-pt.tzf".into(),
+                installed: true,
+                bytes: 38_016_698,
+                downloaded: 38_016_698,
+                state: "ready".into(),
+                languages: vec![
+                    PackLang {
+                        code: "pt".into(),
+                        name: "Portuguese".into(),
+                    },
+                    PackLang {
+                        code: "en".into(),
+                        name: "English".into(),
+                    },
+                ],
+            },
+            LanguagePack {
+                id: "tinyasr-fr".into(),
+                file: "fr.tzf".into(),
+                installed: false,
+                bytes: 32_000_000,
+                downloaded: 14_400_000,
+                state: "partial".into(),
+                languages: vec![PackLang {
+                    code: "fr".into(),
+                    name: "French".into(),
+                }],
+            },
+            LanguagePack {
+                id: "tinyasr-de".into(),
+                file: "de.tzf".into(),
+                installed: false,
+                bytes: 34_000_000,
+                downloaded: 0,
+                state: "missing".into(),
+                languages: vec![PackLang {
+                    code: "de".into(),
+                    name: "German".into(),
+                }],
+            },
+        ];
+        s.service.downloading = "de.tzf".into();
+        s.service.progress = 0.62;
+        s.service.download_bytes = 21_080_000;
+        s.service.download_total = 34_000_000;
+        s.service.download_rate = 1_800_000.0;
+        s.service.found_models = vec![FoundModel {
+            name: "Servidor local (porta 8080)".into(),
+            detail: "neste computador · http://127.0.0.1:8080".into(),
+            recipe: serde_json::json!({
+                "name": "Servidor local",
+                "run": "http://127.0.0.1:8080"
+            }),
+        }];
+        s
+    }
+
+    pub fn new_demo_large_history(count: usize) -> Self {
+        let mut s = Self::new_demo_with_options(Page::Home, false);
+        let now_ms = s.now_ms;
+        s.service.history = (0..count)
+            .map(|i| {
+                let day_off = (i / 12) as i64;
+                let min_off = ((i % 12) * 18) as i64;
+                HistoryEntry {
+                    text: format!(
+                        "Ditado #{}: teste de virtualização com mais de mil linhas no Rune.",
+                        i + 1
+                    ),
+                    at: now_ms - day_off * 86_400_000 - min_off * 60_000,
+                    seconds: Some(2.5 + (i % 5) as f64 * 0.7),
+                }
+            })
+            .collect();
+        s
+    }
+
+    pub fn arm_confirm_delete(&mut self, key: String, tx: &mut Tx) {
+        self.confirm_delete_key = Some(key);
+        self.confirm_delete_deadline = Some(self.now_s + 2.4);
+        tx.wake_after(Duration::from_millis(2400));
+    }
+
+    pub fn mark_copied(&mut self, key: String, text: &str, tx: &mut Tx) {
+        if !text.is_empty() {
+            tx.copy(text.to_owned());
+            desktop::copy_to_clipboard(text);
         }
+        self.copied_key = Some(key);
+        self.copied_deadline = Some(self.now_s + 1.3);
+        tx.wake_after(Duration::from_millis(1300));
+    }
+
+    pub fn set_shortcut_feedback(&mut self, text: String, is_error: bool, tx: &mut Tx) {
+        self.shortcut_feedback = text;
+        self.shortcut_feedback_error = is_error;
+        self.shortcut_feedback_deadline = Some(self.now_s + 3.0);
+        tx.wake_after(Duration::from_millis(3000));
+    }
+
+    pub fn close_popups(&mut self, tx: &mut Tx) {
+        self.settings_mic_menu_open = false;
+        self.settings_ret_menu_open = false;
+        self.home_mic_menu_open = false;
+        if self.recording_shortcut {
+            self.recording_shortcut = false;
+            self.captured_shortcut_keys.clear();
+            self.shortcut_validation_reason.clear();
+            self.shortcut_conflict_desc.clear();
+            tx.set_inhibit_shortcuts(false);
+        }
+    }
+
+    pub fn start_edge_animation(&mut self, next_idx: usize, tx: &mut Tx) {
+        if self.seg_to_idx == next_idx {
+            return;
+        }
+        self.seg_from_idx = self.seg_to_idx;
+        self.seg_to_idx = next_idx;
+        self.seg_anim_start = Some(self.now_s);
+        tx.wake_after(Duration::from_millis(16));
+    }
+
+    /// Returns `(start_x, width)` of the elastic `UiHighlight` pill ("a gota") for `ui_segmented`.
+    pub fn seg_pill_geometry(&self, pad: f32, seg_w: f32, max_idx: usize) -> (f32, f32) {
+        let from_x = pad + self.seg_from_idx.min(max_idx) as f32 * seg_w;
+        let to_x = pad + self.seg_to_idx.min(max_idx) as f32 * seg_w;
+        let Some(start_s) = self.seg_anim_start else {
+            return (to_x, seg_w);
+        };
+        let elapsed = (self.now_s - start_s).max(0.0) as f32;
+        let progress = (elapsed / 0.48).clamp(0.0, 1.0);
+        let forward = to_x >= from_x;
+        let lead_t = theme::mola((progress * 1.35).min(1.0)).min(1.0);
+        let lag_t = theme::mola((progress * 1.12 - 0.10).max(0.0));
+        let raw_start = from_x + (to_x - from_x) * if forward { lag_t } else { lead_t };
+        let raw_end = (from_x + seg_w)
+            + ((to_x + seg_w) - (from_x + seg_w)) * if forward { lead_t } else { lag_t };
+        let min_pos = pad;
+        let max_end = pad + (max_idx + 1) as f32 * seg_w;
+        let cur_start = raw_start.max(min_pos);
+        let cur_end = raw_end.min(max_end);
+        (cur_start, (cur_end - cur_start).max(8.0))
     }
 }
 
 impl Default for AppState {
     fn default() -> Self {
         let initial = std::env::args()
-            .nth(1)
+            .skip(1)
+            .find(|a| !a.starts_with('-'))
             .map(|a| Page::from_cli(&a))
             .unwrap_or(Page::Home);
         if std::env::var_os("DITANDO_RUNE_DEMO").is_some() {
@@ -269,6 +524,211 @@ impl Default for AppState {
             Self::new_real(initial)
         }
     }
+}
+
+pub fn setup(s: &mut AppState, waker: Waker) {
+    if s.is_demo {
+        return;
+    }
+    s.service.set_waker(waker.clone());
+
+    if let Some(sock) = take_single_instance_socket() {
+        let w = waker.clone();
+        if let Ok(inst) = SingleInstance::listen(sock, move || w()) {
+            s.single_instance = Some(inst);
+        }
+    }
+
+    let targets = WatchTargets {
+        settings: s.service.paths.settings.clone(),
+        words: s.service.paths.words.clone(),
+        history: s.service.paths.history.clone(),
+        days: s.service.paths.days.clone(),
+        shortcut: s.service.paths.shortcut.clone(),
+        models_dir: s.service.paths.models_dir.clone(),
+        packs_dir: s.service.paths.packs_dir.clone(),
+        language_file: s.tr.language_file().to_path_buf(),
+    };
+    s.live_watcher = LiveWatcher::start(targets, waker);
+    s.service.refresh_all_async();
+}
+
+pub fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
+    s.now_s = now;
+    let mut dirty = false;
+
+    // 1. Elastic segmented pill animation tick
+    if let Some(start_s) = s.seg_anim_start {
+        if now - start_s >= 0.48 {
+            s.seg_anim_start = None;
+        } else {
+            tx.wake_after(Duration::from_millis(16));
+        }
+        dirty = true;
+    }
+
+    // 2. Timed transient UI resets (confirm-in-place, copy checkmark, shortcut feedback)
+    if let Some(dl) = s.confirm_delete_deadline {
+        if now >= dl {
+            s.confirm_delete_key = None;
+            s.confirm_delete_deadline = None;
+            dirty = true;
+        } else {
+            tx.wake_at(dl);
+        }
+    }
+    if let Some(dl) = s.copied_deadline {
+        if now >= dl {
+            s.copied_key = None;
+            s.copied_deadline = None;
+            dirty = true;
+        } else {
+            tx.wake_at(dl);
+        }
+    }
+    if let Some(dl) = s.shortcut_feedback_deadline {
+        if now >= dl {
+            s.shortcut_feedback.clear();
+            s.shortcut_feedback_error = false;
+            s.shortcut_feedback_deadline = None;
+            dirty = true;
+        } else {
+            tx.wake_at(dl);
+        }
+    }
+
+    if s.is_demo {
+        return dirty;
+    }
+
+    // 3. Single-instance activation from a second CLI invocation
+    let activations: Vec<_> = s
+        .single_instance
+        .as_ref()
+        .map(|si| {
+            let mut out = Vec::new();
+            while let Ok(act) = si.rx.try_recv() {
+                out.push(act);
+            }
+            out
+        })
+        .unwrap_or_default();
+    for act in activations {
+        s.page = Page::from_cli(&act.page);
+        s.close_popups(tx);
+        desktop::focus_window("openditando");
+        dirty = true;
+    }
+
+    // 4. Live filesystem watcher events
+    if let Some(lw) = s.live_watcher.as_ref() {
+        let kinds = lw.drain();
+        for kind in kinds {
+            match kind {
+                WatchKind::Settings => {
+                    s.service.reload_settings();
+                    let next_idx = if s.service.settings.edge == "top" {
+                        0
+                    } else {
+                        1
+                    };
+                    s.seg_from_idx = next_idx;
+                    s.seg_to_idx = next_idx;
+                    s.seg_anim_start = None;
+                }
+                WatchKind::Words => s.service.reload_words(),
+                WatchKind::History => {
+                    s.now_ms = now_epoch_ms();
+                    s.service.reload_history();
+                }
+                WatchKind::Days => {
+                    s.now_ms = now_epoch_ms();
+                    s.service.reload_days();
+                }
+                WatchKind::Shortcut => {
+                    if !desktop::hyprland_active() {
+                        s.service.sync_shortcut_from_file();
+                    }
+                }
+                WatchKind::Models => s.service.refresh_models_async(),
+                WatchKind::Packs => s.service.refresh_packs_async(),
+                WatchKind::Language => {
+                    s.tr.reload();
+                }
+            }
+            dirty = true;
+        }
+    }
+
+    // 5. Async background processes (downloads, models, binds, microphones)
+    let outcome = s.service.poll_processes();
+    if outcome.changed {
+        dirty = true;
+    }
+    if outcome.model_added {
+        s.model_target_input.clear();
+        s.model_name_input.clear();
+        s.model_field_input.clear();
+        s.model_key_input.clear();
+        dirty = true;
+    }
+    if let Some(ok) = outcome.shortcut_applied {
+        let msg = if ok {
+            s.tr.t("shortcutSaved")
+        } else {
+            s.tr.t("shortcutApplyFailed")
+        };
+        s.set_shortcut_feedback(msg, !ok, tx);
+        dirty = true;
+    }
+
+    // If background downloads are running, keep polling gently if stdout didn't wake yet
+    if s.service.has_active_processes() {
+        tx.wake_after(Duration::from_millis(80));
+    }
+
+    dirty
+}
+
+pub fn on_unhandled_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if ev.key == Key::Escape {
+        if s.recording_shortcut
+            || s.settings_mic_menu_open
+            || s.settings_ret_menu_open
+            || s.home_mic_menu_open
+        {
+            s.close_popups(tx);
+            return true;
+        }
+        if s.confirm_clear_history || s.pending_retention.is_some() {
+            s.confirm_clear_history = false;
+            s.pending_retention = None;
+            return true;
+        }
+        if s.confirm_delete_key.is_some() {
+            s.confirm_delete_key = None;
+            s.confirm_delete_deadline = None;
+            return true;
+        }
+        if s.page == Page::Home && !s.search_query.text.is_empty() {
+            s.search_query.clear();
+            return true;
+        }
+    }
+
+    if s.page == Page::Home
+        && !s.recording_shortcut
+        && !ev.mods.ctrl
+        && !ev.mods.alt
+        && !ev.mods.logo
+    {
+        if matches!(&ev.key, Key::Text(t) if t == "/") {
+            s.search_focused = true;
+            tx.focus("home-search-input", true);
+            return true;
+        }
+    }
+    false
 }
 
 fn nav_item(
@@ -290,12 +750,16 @@ fn nav_item(
         .gap(11.0)
         .center_y()
         .radius(theme::RADIUS_SMALL)
-        .on_press(move |st: &mut AppState| {
+        .hover_fill(if active { theme::l2() } else { theme::l1() })
+        .on_press(move |st: &mut AppState, tx: &mut Tx| {
             st.page = target;
-            st.recording_shortcut = false;
-            st.settings_mic_menu_open = false;
-            st.settings_ret_menu_open = false;
-            st.home_mic_menu_open = false;
+            st.close_popups(tx);
+            st.confirm_delete_key = None;
+            st.confirm_delete_deadline = None;
+            st.spotlight = None;
+            if !st.is_demo {
+                st.service.refresh_microphones_async();
+            }
         })
         .child(icon(
             ico,
@@ -337,8 +801,8 @@ fn rune_key_to_shortcut_name(key: &Key) -> Option<String> {
         Key::Down => Some("DOWN".into()),
         Key::Home => Some("HOME".into()),
         Key::End => Some("END".into()),
-        Key::PageUp => Some("PAGEUP".into()),
-        Key::PageDown => Some("PAGEDOWN".into()),
+        Key::PageUp => Some("PAGE_UP".into()),
+        Key::PageDown => Some("PAGE_DOWN".into()),
         Key::Function(n) => Some(format!("F{n}")),
         _ => None,
     }
@@ -435,14 +899,26 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             .iter()
             .map(|k| crate::logic::format_shortcut_key(k, &t))
             .collect();
-        let status_msg = match s.shortcut_validation_reason.as_str() {
-            "incomplete" | "need-key" => None,
-            "needModifier" | "need-mod" => Some(t("shortcutNeedMod")),
-            "shift-letter" => Some(t("shortcutShiftLetter")),
-            _ => None,
+        let (status_msg, status_is_error) = match s.shortcut_validation_reason.as_str() {
+            "incomplete" | "need-key" => (None, false),
+            "needModifier" | "need-mod" => (Some(t("shortcutNeedMod")), true),
+            "shift-letter" => (Some(t("shortcutShiftLetter")), true),
+            "" if !s.shortcut_conflict_desc.is_empty() => (
+                Some(crate::logic::arg_fmt(
+                    &t("shortcutConflict"),
+                    &[&s.shortcut_conflict_desc],
+                )),
+                false,
+            ),
+            _ => (None, false),
         };
         let can_save =
             !s.captured_shortcut_keys.is_empty() && s.shortcut_validation_reason.is_empty();
+        let save_label = if !s.shortcut_conflict_desc.is_empty() {
+            t("shortcutReplaceAnyway")
+        } else {
+            t("form.change")
+        };
         let anchor = if s.shortcut_anchor_key.is_empty() {
             "shortcut-control"
         } else {
@@ -453,35 +929,28 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             t("shortcutPrompt"),
             t("shortcutWaiting"),
             status_msg,
-            !s.shortcut_validation_reason.is_empty(),
+            status_is_error,
             &captured_labels,
             can_save,
             t("cancel"),
-            t("form.change"),
+            save_label,
             scale,
             hair,
             |st: &mut AppState, tx: &mut Tx| {
-                st.recording_shortcut = false;
-                st.captured_shortcut_keys.clear();
-                st.shortcut_validation_reason.clear();
-                tx.set_inhibit_shortcuts(false);
+                st.close_popups(tx);
             },
             |st: &mut AppState, tx: &mut Tx| {
-                st.recording_shortcut = false;
-                st.captured_shortcut_keys.clear();
-                st.shortcut_validation_reason.clear();
-                tx.set_inhibit_shortcuts(false);
+                st.close_popups(tx);
             },
             |st: &mut AppState, tx: &mut Tx| {
-                if st
-                    .service
-                    .set_shortcut_keys(st.captured_shortcut_keys.clone())
-                    .is_ok()
-                {
-                    st.recording_shortcut = false;
-                    st.captured_shortcut_keys.clear();
-                    st.shortcut_validation_reason.clear();
-                    tx.set_inhibit_shortcuts(false);
+                let keys = st.captured_shortcut_keys.clone();
+                if st.service.set_shortcut_keys(keys).is_ok() {
+                    let msg = st.tr.t("shortcutSaved");
+                    st.close_popups(tx);
+                    st.set_shortcut_feedback(msg, false, tx);
+                } else {
+                    let msg = st.tr.t("shortcutApplyFailed");
+                    st.set_shortcut_feedback(msg, true, tx);
                 }
             },
         ));
@@ -497,10 +966,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 return false;
             }
             if ev.key == Key::Escape {
-                st.recording_shortcut = false;
-                st.captured_shortcut_keys.clear();
-                st.shortcut_validation_reason.clear();
-                tx.set_inhibit_shortcuts(false);
+                st.close_popups(tx);
                 return true;
             }
             let mut mods = Vec::new();
@@ -520,15 +986,20 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 mods.push(main_key);
                 let check = crate::logic::validate_shortcut_keys(&mods);
                 if check.ok {
+                    let t_fn = |key: &str| st.tr.t(key);
+                    st.shortcut_conflict_desc =
+                        crate::logic::find_shortcut_conflict(&check.keys, &st.service.binds, &t_fn);
                     st.captured_shortcut_keys = check.keys;
                     st.shortcut_validation_reason.clear();
                 } else {
                     st.captured_shortcut_keys = mods;
                     st.shortcut_validation_reason = check.error.to_owned();
+                    st.shortcut_conflict_desc.clear();
                 }
             } else if !mods.is_empty() {
                 st.captured_shortcut_keys = mods;
                 st.shortcut_validation_reason = "incomplete".into();
+                st.shortcut_conflict_desc.clear();
             }
             true
         })

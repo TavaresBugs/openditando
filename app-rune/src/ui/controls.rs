@@ -3,26 +3,105 @@
 //! - `UiCard.qml`
 //! - `UiSetting.qml` (exact 58px height matching Qt measurements)
 //! - `UiSwitch.qml` (44x26 track, 20x20 thumb with shadow)
-//! - `UiSegmented.qml` (capsule well + raised active pill with curved SDF rim)
-//! - `UiButton.qml` (soft / main / danger / icon capsule with shadow & curved rim)
-//! - `UiSelect.qml` (capsule trigger with leading icon, chevronDown, curved rim & floating menu)
-//! - `UiField.qml` (long 46px capsule field with embedded `main` action button)
-//! - `UiSearch.qml` (200x36 capsule search with leading `search` icon and trailing `/` chip)
+//! - `UiSegmented.qml` + `UiHighlight.qml` (elastic "a gota" lead/lag sliding pill)
+//! - `UiButton.qml` (soft / main / danger / icon / confirmInPlace / copyAction + radial spotlight)
+//! - `UiDownload.qml` (capsule progress pill + full-width bar with pause/resume/cancel)
+//! - `UiGlass.qml` (real `GlassCompositor` `Fx::lens` frosted backdrop blur with clean fallback)
+//! - `UiTip.qml` (floating glass tooltip balloon for the year heatmap)
+//! - `UiSelect.qml` (capsule trigger with leading icon, chevronDown, curved rim & floating glass menu)
+//! - `UiField.qml` (long 46px capsule field with embedded `main` action button & Enter/Esc handling)
+//! - `UiSearch.qml` (200->310 clipped expanding capsule search with halo, rotating icon & `/` -> `×`)
 //! - `KeyCaps.qml` (20px / 26px chips with radius 7 / 9)
-//! - `ShortcutControl.qml` (soft UiButton + KeyCaps + 14px edit pencil icon)
+//! - `ShortcutControl.qml` (soft UiButton + KeyCaps + 14px edit pencil + feedback text)
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::f32::consts::PI;
 
-use rune::{Align, Color, El, Pixels, Side, SvgRasterOptions, TextEdit, Tx, col, el, row, text};
+use rune::{
+    Align, Color, El, Key, KeyEvent, Pixels, PointerEvent, Side, SvgRasterOptions, TextEdit, Tx,
+    col, el, row, text,
+};
 use rune_kit::{Kit, TextInput};
 
+use crate::compositor;
 use crate::theme;
 use crate::ui::icons::{IconName, icon};
 
 thread_local! {
     static RIM_CACHE: RefCell<HashMap<(u32, u32, u32, u32, u32, bool), Pixels>> = RefCell::new(HashMap::new());
+    static SPOTLIGHT_PX: RefCell<Option<Pixels>> = const { RefCell::new(None) };
+}
+
+fn spotlight_bitmap(scale: f32) -> Pixels {
+    SPOTLIGHT_PX.with(|cell| {
+        if let Some(existing) = cell.borrow().as_ref() {
+            return existing.clone();
+        }
+        let sz = (140.0 * scale.max(1.0)).round() as u32;
+        let svg = format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 140 140' width='{sz}' height='{sz}'>\
+               <defs>\
+                 <radialGradient id='g' cx='50%' cy='50%' r='50%'>\
+                   <stop offset='0%' stop-color='#ffffff' stop-opacity='0.17'/>\
+                   <stop offset='55%' stop-color='#ffffff' stop-opacity='0.06'/>\
+                   <stop offset='100%' stop-color='#ffffff' stop-opacity='0'/>\
+                 </radialGradient>\
+               </defs>\
+               <circle cx='70' cy='70' r='70' fill='url(#g)'/>\
+             </svg>"
+        );
+        let px = Pixels::new();
+        if let Ok((ow, oh, rgba)) =
+            rune::svg_rgba_with_options(svg.as_bytes(), &SvgRasterOptions::new(sz))
+        {
+            px.replace(ow, oh, rgba);
+        }
+        *cell.borrow_mut() = Some(px.clone());
+        px
+    })
+}
+
+/// Always-mounted radial spotlight matching `app/ui/shaders/radial_light.frag`
+/// (`radial-gradient(70px circle at x y, rgba(255,255,255,.17), transparent 70%)`).
+/// Keeps a permanently keyed slot (`"spot-layer"`) so toggling hover never shifts sibling
+/// child indices (which caused the copy icon to morph/explode into the 140x140 spotlight bitmap).
+pub fn radial_light_slot(active: Option<(f32, f32)>, radius: f32, scale: f32) -> El {
+    let bmp = spotlight_bitmap(scale);
+    let (visible, px, py) = match active {
+        Some((x, y)) => (true, x, y),
+        None => (false, 0.0, 0.0),
+    };
+    el().key("spot-layer")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .radius(radius)
+        .clip_rounded(radius)
+        .opacity(if visible { 1.0 } else { 0.0 })
+        .a11y_hidden()
+        .child(
+            el().key("spot-disc")
+                .absolute(px - 70.0, py - 70.0)
+                .size(140.0, 140.0)
+                .pixels(&bmp)
+                .a11y_hidden(),
+        )
+}
+
+/// Real Liquid Glass background layer (`UiGlass.qml` -> `GlassCompositor` `Fx::lens`).
+/// Matches Qt `accentRim` (`0.06`) without stacking a thick white double border.
+pub fn ui_glass_backdrop(mark: u32, radius: f32, hair: f32) -> El {
+    el().absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .radius(radius)
+        .effect(mark)
+        .effect_backdrop(true)
+        .effect_fallback(theme::float_tint().alpha(0.92))
+        .effect_fallback_border(hair, theme::rim_subtle())
+        .border(hair, Color::WHITE.alpha(0.06))
+        .a11y_hidden()
 }
 
 /// Exact curved 1px inner rim approximating `app/ui/shaders/capsule_fill.frag`.
@@ -53,19 +132,15 @@ pub fn capsule_rim_with_grad(
         let rh = (h as f32 * sc).round() as u32;
         let r = radius.min(height * 0.5);
         let bg_fill = if main_grad {
-            format!(
-                "<linearGradient id='mg' x1='0' y1='0' x2='0' y2='1'>\
-                   <stop offset='0%' stop-color='#78422f'/>\
-                   <stop offset='100%' stop-color='#673727'/>\
-                 </linearGradient>"
-            )
+            "<linearGradient id='mg' x1='0' y1='0' x2='0' y2='1'>\
+               <stop offset='0%' stop-color='#78422f'/>\
+               <stop offset='100%' stop-color='#673727'/>\
+             </linearGradient>"
         } else {
-            String::new()
+            ""
         };
         let bg_rect = if main_grad {
-            format!(
-                "<rect x='0' y='0' width='{w}' height='{h}' rx='{r:.2}' fill='url(#mg)'/>"
-            )
+            format!("<rect x='0' y='0' width='{w}' height='{h}' rx='{r:.2}' fill='url(#mg)'/>")
         } else {
             String::new()
         };
@@ -228,15 +303,17 @@ pub fn ui_switch<S: 'static>(
         )
 }
 
-/// `UiSegmented.qml` + `UiHighlight.qml` — capsule well (`black 28%`) with a single keyed
-/// sliding active pill (`reflow_motion` spring matching "a gota") & curved SDF rim.
-pub fn ui_segmented<S: 'static>(
+/// `UiSegmented.qml` + `UiHighlight.qml` ("a gota"): capsule well (`black 28%`) with an
+/// elastic lead/lag stretching pill highlight driven by `(drop_x, drop_w)` or steady rest geometry.
+#[allow(clippy::too_many_arguments)]
+pub fn ui_segmented_elastic<S: 'static>(
     key: impl Into<String>,
     options: &[(&str, String)],
     active_index: usize,
+    drop_geom: Option<(f32, f32)>,
     scale: f32,
     hair: f32,
-    on_pick: impl Fn(&mut S, usize) + Clone + 'static,
+    on_pick: impl Fn(&mut S, usize, &mut Tx) + Clone + 'static,
 ) -> El {
     let key_str = key.into();
     let pad = 3.0f32;
@@ -244,17 +321,17 @@ pub fn ui_segmented<S: 'static>(
     let total_w = options.len() as f32 * seg_w + pad * 2.0;
     let h = theme::CONTROL_HEIGHT;
     let seg_h = h - pad * 2.0;
-    let drop_x = pad + active_index.min(options.len().saturating_sub(1)) as f32 * seg_w;
+    let default_x = pad + active_index.min(options.len().saturating_sub(1)) as f32 * seg_w;
+    let (drop_x, drop_w) = drop_geom.unwrap_or((default_x, seg_w));
 
-    let drop = el()
+    let mut drop = el()
         .key(format!("{key_str}-drop"))
         .absolute(drop_x, pad)
-        .size(seg_w, seg_h)
+        .size(drop_w, seg_h)
         .radius(theme::RADIUS_SEGMENT)
         .fill(theme::segment_active_bg())
-        .reflow_motion(theme::spring_segment())
         .child(capsule_rim(
-            seg_w,
+            drop_w,
             seg_h,
             theme::RADIUS_SEGMENT,
             0.25,
@@ -262,6 +339,10 @@ pub fn ui_segmented<S: 'static>(
             scale,
         ))
         .a11y_hidden();
+
+    if drop_geom.is_none() {
+        drop = drop.reflow_motion(theme::spring_segment());
+    }
 
     let mut seg_row = row().size(total_w, h).padding(pad).center_y();
     for (i, (id, label)) in options.iter().enumerate() {
@@ -278,7 +359,7 @@ pub fn ui_segmented<S: 'static>(
             .center()
             .on_press(move |st: &mut S, tx: &mut Tx| {
                 tx.motion(theme::spring_segment());
-                pick_cb(st, i);
+                pick_cb(st, i, tx);
             })
             .child(
                 text(label.clone())
@@ -313,7 +394,7 @@ pub enum ButtonVariant {
 
 /// Proportional width estimate tuned to the embedded Inter Medium/SemiBold metrics
 /// so `capsule_rim` and `UiButton` match Qt's `implicitWidth + 30` within ~1px.
-fn inter_text_width(s: &str, size: f32, semibold: bool) -> f32 {
+pub fn inter_text_width(s: &str, size: f32, semibold: bool) -> f32 {
     let weight_scale = if semibold { 1.03 } else { 1.0 };
     let em: f32 = s
         .chars()
@@ -335,7 +416,8 @@ fn inter_text_width(s: &str, size: f32, semibold: bool) -> f32 {
     em * size * weight_scale
 }
 
-/// `UiButton.qml` — exact capsule (34px height, radius 17), shadow y=2, optional icon & curved rim.
+/// `UiButton.qml` — exact capsule (34px height, radius 17), shadow y=2, optional icon,
+/// curved rim, and optional pointer-tracking radial spotlight.
 pub fn ui_button_with_icon<S: 'static>(
     key: impl Into<String>,
     label: impl Into<String>,
@@ -345,6 +427,7 @@ pub fn ui_button_with_icon<S: 'static>(
     scale: f32,
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
+    let key_str = key.into();
     let label_str = label.into();
     let (bg, fg, fg_hex, top_a, border_a, font) = match variant {
         ButtonVariant::Soft => (
@@ -373,7 +456,6 @@ pub fn ui_button_with_icon<S: 'static>(
         ),
     };
 
-    // Match Qt's proportional Inter width so `capsule_rim` follows the exact capsule corners.
     let est_text_w = inter_text_width(&label_str, 13.0, variant == ButtonVariant::Main);
     let icon_w = if leading.is_some() { 16.0 + 7.0 } else { 0.0 };
     let btn_w = (est_text_w + icon_w + 30.0).ceil();
@@ -385,7 +467,7 @@ pub fn ui_button_with_icon<S: 'static>(
     content = content.child(text(label_str.clone()).font(font).color(fg).a11y_hidden());
 
     let mut btn = el()
-        .key(key.into())
+        .key(key_str)
         .role("button")
         .label(label_str)
         .focusable(enabled)
@@ -447,6 +529,148 @@ pub fn ui_button_with_icon<S: 'static>(
     btn
 }
 
+/// Variant of `ui_button_with_icon` supporting live radial spotlight and `&mut Tx` press callback.
+#[allow(clippy::too_many_arguments)]
+pub fn ui_button_spot<S: 'static>(
+    key: impl Into<String>,
+    label: impl Into<String>,
+    leading: Option<IconName>,
+    variant: ButtonVariant,
+    enabled: bool,
+    spotlight_pos: Option<(f32, f32)>,
+    scale: f32,
+    on_spot: impl Fn(&mut S, Option<(f32, f32)>) + 'static,
+    on_press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let key_str = key.into();
+    let label_str = label.into();
+    let (bg, fg, fg_hex, top_a, border_a, font) = match variant {
+        ButtonVariant::Soft => (
+            theme::l2(),
+            theme::text(),
+            theme::HEX_TEXT,
+            0.14,
+            0.06,
+            theme::font_body_medium(),
+        ),
+        ButtonVariant::Main => (
+            theme::main_top(),
+            theme::main_text(),
+            theme::HEX_MAIN_TEXT,
+            0.22,
+            0.07,
+            theme::font_body_semibold(),
+        ),
+        ButtonVariant::Danger => (
+            theme::danger_bg(),
+            theme::danger_text(),
+            theme::HEX_DANGER_TEXT,
+            0.0,
+            0.35,
+            theme::font_body_medium(),
+        ),
+    };
+    let est_text_w = inter_text_width(&label_str, 13.0, variant == ButtonVariant::Main);
+    let icon_w = if leading.is_some() { 16.0 + 7.0 } else { 0.0 };
+    let btn_w = (est_text_w + icon_w + 30.0).ceil();
+
+    let mut content = row().key("btn-content").gap(7.0).center_y();
+    if let Some(ico) = leading {
+        content = content.child(icon(ico, fg_hex, 16.0, scale).key("btn-icon"));
+    }
+    content = content.child(
+        text(label_str.clone())
+            .key("btn-label")
+            .font(font)
+            .color(fg)
+            .a11y_hidden(),
+    );
+
+    let mut btn = el()
+        .key(key_str)
+        .role("button")
+        .label(label_str)
+        .focusable(enabled)
+        .size(btn_w, theme::CONTROL_HEIGHT)
+        .radius(theme::RADIUS_CAPSULE)
+        .fill(if variant == ButtonVariant::Main {
+            Color::TRANSPARENT
+        } else {
+            bg
+        })
+        .shadow(
+            1.0,
+            2.0,
+            if variant == ButtonVariant::Main {
+                theme::shadow_main()
+            } else {
+                theme::shadow_soft()
+            },
+        )
+        .center();
+
+    if variant == ButtonVariant::Main {
+        btn = btn
+            .child(
+                capsule_rim_with_grad(
+                    btn_w,
+                    theme::CONTROL_HEIGHT,
+                    theme::RADIUS_CAPSULE,
+                    top_a,
+                    border_a,
+                    true,
+                    scale,
+                )
+                .key("btn-rim"),
+            )
+            .hover_fill(theme::main_hover_top());
+    } else if top_a > 0.0 {
+        btn = btn
+            .child(
+                capsule_rim(
+                    btn_w,
+                    theme::CONTROL_HEIGHT,
+                    theme::RADIUS_CAPSULE,
+                    top_a,
+                    border_a,
+                    scale,
+                )
+                .key("btn-rim"),
+            )
+            .hover_fill(theme::l3());
+    } else {
+        btn = btn
+            .border(1.0 / scale.max(1.0), theme::danger_border())
+            .hover_fill(Color::srgb(0xe25446).alpha(0.24));
+    }
+
+    if enabled {
+        let on_spot_rc = std::rc::Rc::new(on_spot);
+        let on_move = std::rc::Rc::clone(&on_spot_rc);
+        let on_leave = std::rc::Rc::clone(&on_spot_rc);
+        btn = btn
+            .child(radial_light_slot(
+                spotlight_pos,
+                theme::RADIUS_CAPSULE,
+                scale,
+            ))
+            .on_pointer_move_local(move |st: &mut S, ev: PointerEvent, _tx: &mut Tx| {
+                on_move(st, Some((ev.x, ev.y)));
+            })
+            .on_hover_change(move |st: &mut S, inside: bool, _tx: &mut Tx| {
+                if !inside {
+                    on_leave(st, None);
+                }
+            })
+            .press_scale(0.955)
+            .press_motion(theme::curve_press_down(), theme::spring_press_up())
+            .on_press(on_press);
+    } else {
+        btn = btn.opacity(0.45);
+    }
+    btn.child(content)
+}
+
 pub fn ui_button<S: 'static>(
     key: impl Into<String>,
     label: impl Into<String>,
@@ -479,6 +703,339 @@ pub fn ui_icon_button<S: 'static>(
         .center()
         .on_press(on_press)
         .child(icon(ico, color_hex, 16.0, scale))
+}
+
+/// `UiButton.qml` (`copyAction: true`) — switches from `copy` icon to `check` accent feedback.
+pub fn ui_copy_icon_button<S: 'static>(
+    key: impl Into<String>,
+    label: impl Into<String>,
+    copied: bool,
+    scale: f32,
+    on_press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    el().key(key.into())
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .size(theme::ICON_BUTTON_SIZE, theme::ICON_BUTTON_SIZE)
+        .radius(theme::ICON_BUTTON_SIZE * 0.5)
+        .hover_fill(theme::l2())
+        .press_scale(0.93)
+        .press_motion(theme::curve_press_down(), theme::spring_press_up())
+        .center()
+        .on_press(on_press)
+        .child(icon(
+            if copied {
+                IconName::Check
+            } else {
+                IconName::Copy
+            },
+            if copied {
+                theme::HEX_ACCENT_INK
+            } else {
+                theme::HEX_TEXT_MUTED
+            },
+            16.0,
+            scale,
+        ))
+}
+
+/// `UiButton.qml` (`confirmInPlace: true`) — first click expands `trash` icon into
+/// `"Apagar?"` danger capsule (`92px+`), second click executes deletion.
+pub fn ui_confirm_icon_button<S: 'static>(
+    key: impl Into<String>,
+    confirm_label: String,
+    confirming: bool,
+    scale: f32,
+    on_arm: impl Fn(&mut S, &mut Tx) + 'static,
+    on_confirm: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let label_w = (inter_text_width(&confirm_label, 13.0, false) + 26.0)
+        .max(88.0)
+        .ceil();
+    let w = if confirming {
+        label_w
+    } else {
+        theme::ICON_BUTTON_SIZE
+    };
+    let h = theme::ICON_BUTTON_SIZE;
+    let content = if confirming {
+        text(confirm_label.clone())
+            .font(theme::font_body_medium())
+            .color(theme::danger_text())
+            .a11y_hidden()
+    } else {
+        icon(IconName::Trash, theme::HEX_TEXT_MUTED, 16.0, scale)
+    };
+    let mut btn = el()
+        .key(key.into())
+        .role("button")
+        .label(confirm_label)
+        .focusable(true)
+        .size(w, h)
+        .radius(h * 0.5)
+        .fill(if confirming {
+            theme::danger_bg()
+        } else {
+            Color::TRANSPARENT
+        })
+        .hover_fill(if confirming {
+            Color::srgb(0xe25446).alpha(0.28)
+        } else {
+            theme::l2()
+        })
+        .reflow_motion(theme::spring_ui())
+        .press_scale(0.95)
+        .press_motion(theme::curve_press_down(), theme::spring_press_up())
+        .center()
+        .child(content);
+    if confirming {
+        btn = btn
+            .border(1.0 / scale.max(1.0), theme::danger_border())
+            .on_press(on_confirm);
+    } else {
+        btn = btn.on_press(on_arm);
+    }
+    btn
+}
+
+/// `UiDownload.qml` (capsule mode): 104x34 capsule filling terracotta while downloading,
+/// showing pause/resume + cancel actions cleanly when active.
+#[allow(clippy::too_many_arguments)]
+pub fn ui_download_capsule<S: 'static>(
+    key: impl Into<String>,
+    status: &str, // "idle" | "downloading" | "paused"
+    progress: f64,
+    idle_label: String,
+    paused_label: String,
+    enabled: bool,
+    can_resume: bool,
+    scale: f32,
+    on_download: impl Fn(&mut S) + 'static,
+    on_pause: impl Fn(&mut S) + 'static,
+    on_resume: impl Fn(&mut S) + 'static,
+    on_cancel: impl Fn(&mut S) + 'static,
+) -> El {
+    let key_str = key.into();
+    let clamped = progress.clamp(0.0, 1.0) as f32;
+    let h = theme::CONTROL_HEIGHT;
+
+    if status == "downloading" || status == "paused" {
+        let is_paused = status == "paused";
+        let w = 166.0f32;
+        let fill_w = (w * clamped).max(if clamped > 0.0 { 12.0 } else { 0.0 });
+        let fill_color = if is_paused {
+            theme::accent().alpha(0.28)
+        } else {
+            theme::accent().alpha(0.45)
+        };
+        let status_txt = if is_paused {
+            paused_label
+        } else {
+            format!("{}%", (clamped * 100.0).round() as u32)
+        };
+        let mut toggle_btn = el()
+            .key(format!("{key_str}-toggle"))
+            .role("button")
+            .label(if is_paused { "Retomar" } else { "Pausar" })
+            .focusable(is_paused && can_resume || !is_paused)
+            .size(26.0, 24.0)
+            .radius(12.0)
+            .fill(Color::WHITE.alpha(0.10))
+            .hover_fill(Color::WHITE.alpha(0.20))
+            .center()
+            .child(icon(
+                if is_paused {
+                    IconName::Play
+                } else {
+                    IconName::Pause
+                },
+                theme::HEX_TEXT,
+                12.0,
+                scale,
+            ));
+        if is_paused && can_resume {
+            toggle_btn = toggle_btn.on_press(on_resume);
+        } else if !is_paused {
+            toggle_btn = toggle_btn.on_press(on_pause);
+        } else {
+            toggle_btn = toggle_btn.opacity(0.45);
+        }
+
+        let cancel_btn = el()
+            .key(format!("{key_str}-cancel"))
+            .role("button")
+            .label("Cancelar")
+            .focusable(true)
+            .size(26.0, 24.0)
+            .radius(12.0)
+            .fill(Color::WHITE.alpha(0.10))
+            .hover_fill(Color::srgb(0xe25446).alpha(0.35))
+            .center()
+            .on_press(on_cancel)
+            .child(icon(IconName::Close, theme::HEX_TEXT, 12.0, scale));
+
+        return el()
+            .key(key_str)
+            .size(w, h)
+            .radius(theme::RADIUS_CAPSULE)
+            .fill(theme::l2())
+            .clip_rounded(theme::RADIUS_CAPSULE)
+            .child(
+                el().absolute(0.0, 0.0)
+                    .size(fill_w, h)
+                    .fill(fill_color)
+                    .a11y_hidden(),
+            )
+            .child(capsule_rim(w, h, theme::RADIUS_CAPSULE, 0.14, 0.06, scale))
+            .child(
+                row()
+                    .w_full()
+                    .h_full()
+                    .pl(12.0)
+                    .pr(5.0)
+                    .gap(4.0)
+                    .center_y()
+                    .child(
+                        text(status_txt)
+                            .font(theme::font_small_medium())
+                            .color(if is_paused {
+                                theme::text_muted()
+                            } else {
+                                theme::text()
+                            })
+                            .grow(1.0)
+                            .min_w(0.0),
+                    )
+                    .child(toggle_btn)
+                    .child(cancel_btn),
+            );
+    }
+
+    ui_button_with_icon(
+        key_str,
+        idle_label,
+        Some(IconName::Download),
+        ButtonVariant::Soft,
+        enabled,
+        scale,
+        on_download,
+    )
+}
+
+/// `UiDownload.qml` (bar mode): full-width resumable progress bar with status line + buttons.
+#[allow(clippy::too_many_arguments)]
+pub fn ui_download_bar<S: 'static>(
+    key: impl Into<String>,
+    status_line: String,
+    progress: f64,
+    paused: bool,
+    can_resume: bool,
+    pause_label: String,
+    resume_label: String,
+    cancel_label: String,
+    scale: f32,
+    on_pause: impl Fn(&mut S) + 'static,
+    on_resume: impl Fn(&mut S) + 'static,
+    on_cancel: impl Fn(&mut S) + 'static,
+) -> El {
+    let key_str = key.into();
+    let clamped = progress.clamp(0.0, 1.0) as f32;
+    let action_btn = if paused {
+        ui_button(
+            format!("{key_str}-resume"),
+            resume_label,
+            if can_resume {
+                ButtonVariant::Main
+            } else {
+                ButtonVariant::Soft
+            },
+            can_resume,
+            scale,
+            on_resume,
+        )
+    } else {
+        ui_button(
+            format!("{key_str}-pause"),
+            pause_label,
+            ButtonVariant::Soft,
+            true,
+            scale,
+            on_pause,
+        )
+    };
+    let cancel_btn = ui_button(
+        format!("{key_str}-cancel"),
+        cancel_label,
+        ButtonVariant::Danger,
+        true,
+        scale,
+        on_cancel,
+    );
+
+    let bar_fill_color = if paused {
+        theme::accent().alpha(0.55)
+    } else {
+        theme::accent()
+    };
+
+    col()
+        .key(key_str)
+        .w_full()
+        .gap(8.0)
+        .child(
+            row()
+                .w_full()
+                .gap(12.0)
+                .center_y()
+                .child(
+                    text(status_line)
+                        .font(theme::font_small())
+                        .color(if paused {
+                            theme::text_muted()
+                        } else {
+                            theme::text()
+                        })
+                        .grow(1.0)
+                        .min_w(0.0),
+                )
+                .child(row().gap(6.0).child(action_btn).child(cancel_btn)),
+        )
+        .child(
+            el().w_full()
+                .h(6.0)
+                .radius(3.0)
+                .fill(theme::l2())
+                .clip_rounded(3.0)
+                .child(
+                    el().h(6.0)
+                        .w_frac(clamped.max(if clamped > 0.0 { 0.02 } else { 0.0 }))
+                        .radius(3.0)
+                        .fill(bar_fill_color)
+                        .a11y_hidden(),
+                ),
+        )
+}
+
+/// `UiTip.qml` — floating glass tooltip balloon for the year heatmap.
+pub fn ui_tip(text_str: String, x: f32, y: f32, hair: f32) -> El {
+    let tip_w = (inter_text_width(&text_str, 12.0, false) + 24.0).ceil();
+    let tip_h = 28.0f32;
+    el().key("heatmap-tip")
+        .absolute(x, y)
+        .size(tip_w, tip_h)
+        .radius(10.0)
+        .shadow(4.0, 12.0, theme::shadow_main())
+        .child(ui_glass_backdrop(compositor::FX_LENS_TIP, 10.0, hair))
+        .child(
+            el().w_full().h_full().center().child(
+                text(text_str)
+                    .font(theme::font_small_medium())
+                    .color(theme::text())
+                    .a11y_hidden(),
+            ),
+        )
+        .a11y_hidden()
 }
 
 /// `UiSelect.qml` trigger — exact 210x34 capsule, leading icon, `chevronDown`, curved SDF rim.
@@ -547,8 +1104,8 @@ pub fn ui_select_trigger<S: 'static>(
         ))
 }
 
-/// Anchored floating glass popup menu matching `UiSelect.qml` (`width = max(selectWidth, 232)`,
-/// right-aligned 8px below/above trigger, `check` mark on the picked item, hover highlight).
+/// Anchored floating Liquid Glass popup menu matching `UiSelect.qml`.
+#[allow(clippy::too_many_arguments)]
 pub fn ui_select_popup<S: 'static>(
     key: impl Into<String>,
     trigger_key: &str,
@@ -582,26 +1139,27 @@ pub fn ui_select_popup<S: 'static>(
                     .min_w(0.0),
             );
         if active {
-            item = item.fill(theme::select_hover_bg()).child(icon(
-                IconName::Check,
-                theme::HEX_TEXT,
-                14.0,
-                scale,
-            ));
+            item = item
+                .fill(theme::select_hover_bg())
+                .border(hair, theme::rim_subtle())
+                .child(icon(IconName::Check, theme::HEX_TEXT, 14.0, scale));
         }
         list = list.child(item);
     }
 
-    let popup_card = col()
+    let popup_card = el()
         .key(key.into())
         .w(pop_w)
         .radius(theme::RADIUS_POPUP)
-        .fill(theme::float_tint().alpha(0.98))
-        .border(hair, theme::rim_top())
         .shadow(8.0, 18.0, theme::shadow_main())
         .anchored(trigger_key, Side::Bottom, Align::End, 8.0)
         .anchored_margin(18.0)
         .anchored_fit(trigger_key, Side::Bottom, Align::End, 8.0)
+        .child(ui_glass_backdrop(
+            compositor::FX_LENS_FROST,
+            theme::RADIUS_POPUP,
+            hair,
+        ))
         .child(list);
 
     el().absolute(0.0, 0.0)
@@ -611,7 +1169,7 @@ pub fn ui_select_popup<S: 'static>(
         .child(popup_card)
 }
 
-/// `UiSearch.qml` — expanding capsule search (`200 -> 310` on focus/text), halo ring,
+/// `UiSearch.qml` — clipped expanding capsule search (`200 -> 310` on focus/text), halo ring,
 /// rotating magnifying glass (`-8°`), `/` hint chip that becomes a clickable `×` clear button.
 #[allow(clippy::too_many_arguments)]
 pub fn ui_search<S: 'static>(
@@ -633,6 +1191,7 @@ pub fn ui_search<S: 'static>(
     let expanded = focused || has_text;
     let w = if expanded { expanded_width } else { rest_width };
     let key_str = key.into();
+    let input_key = format!("{key_str}-input");
 
     let mut input_kit = k.clone();
     input_kit.c.bg_base = Color::TRANSPARENT;
@@ -640,7 +1199,8 @@ pub fn ui_search<S: 'static>(
         .plain()
         .placeholder(placeholder)
         .on_edit(on_edit)
-        .build(&input_kit);
+        .build(&input_kit)
+        .key(input_key);
 
     let show_chip = has_text || !shortcut_hint.is_empty();
     let trail = if show_chip {
@@ -670,6 +1230,8 @@ pub fn ui_search<S: 'static>(
         None
     };
 
+    // `.clip_rounded` ensures the trailing `/` chip never leaks outside the right capsule
+    // edge during the 200 -> 310 spring expansion.
     let mut bar = row()
         .key(key_str)
         .size(w, theme::FIELD_HEIGHT)
@@ -677,6 +1239,7 @@ pub fn ui_search<S: 'static>(
         .pr(if show_chip { 6.0 } else { 13.0 })
         .gap(8.0)
         .radius(theme::FIELD_HEIGHT * 0.5)
+        .clip_rounded(theme::FIELD_HEIGHT * 0.5)
         .fill(if focused {
             theme::field_bg_hover()
         } else {
@@ -718,8 +1281,6 @@ pub fn ui_search<S: 'static>(
         bar = bar.child(t);
     }
 
-    // Keep the outer wrapper identical whether focused or not so `reflow_motion` never remounts
-    // `bar` (which broke smooth 200->310 width interpolation on focus).
     el().size(w, theme::FIELD_HEIGHT)
         .reflow_motion(theme::spring_ui())
         .child(
@@ -734,7 +1295,9 @@ pub fn ui_search<S: 'static>(
         .child(bar)
 }
 
-/// `UiField.qml` (action variant) — exact 46px long capsule with embedded `main` button inside.
+/// `UiField.qml` (action variant) — exact 46px long capsule with embedded `main` button inside
+/// and `Enter` submit / `Escape` cancel support.
+#[allow(clippy::too_many_arguments)]
 pub fn ui_action_field<S: 'static>(
     key: impl Into<String>,
     edit: &TextEdit,
@@ -745,26 +1308,32 @@ pub fn ui_action_field<S: 'static>(
     scale: f32,
     hair: f32,
     on_edit: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static,
-    on_action: impl Fn(&mut S) + 'static,
+    on_action: impl Fn(&mut S) + Clone + 'static,
+    on_escape: impl Fn(&mut S) + 'static,
 ) -> El {
+    let key_str = key.into();
+    let on_enter = on_action.clone();
     let mut input_kit = k.clone();
     input_kit.c.bg_base = Color::TRANSPARENT;
     let input = TextInput::new(edit)
         .plain()
         .placeholder(placeholder)
         .on_edit(on_edit)
-        .build(&input_kit);
+        .on_key_preview(move |st: &mut S, ev: &KeyEvent, _tx: &mut Tx| {
+            if ev.key == Key::Enter {
+                on_enter(st);
+                return true;
+            }
+            if ev.key == Key::Escape {
+                on_escape(st);
+                return true;
+            }
+            false
+        })
+        .build(&input_kit)
+        .key(format!("{key_str}-input"));
 
-    let action_btn = ui_button(
-        format!("{}-btn", key.into()),
-        action_label,
-        ButtonVariant::Main,
-        action_enabled,
-        scale,
-        on_action,
-    );
-
-    row()
+    let mut row_el = row()
         .w_full()
         .h(theme::FIELD_ACTION_HEIGHT)
         .pl(17.0)
@@ -774,8 +1343,19 @@ pub fn ui_action_field<S: 'static>(
         .fill(theme::l2())
         .border(hair, theme::rim_subtle())
         .center_y()
-        .child(el().grow(1.0).min_w(0.0).child(input))
-        .child(action_btn)
+        .child(el().grow(1.0).min_w(0.0).child(input));
+
+    if !action_label.is_empty() {
+        row_el = row_el.child(ui_button(
+            format!("{key_str}-btn"),
+            action_label,
+            ButtonVariant::Main,
+            action_enabled,
+            scale,
+            on_action,
+        ));
+    }
+    row_el
 }
 
 /// `KeyCaps.qml` — exact 20px / 26px chips with radius 7 / 9.
@@ -807,11 +1387,14 @@ pub fn ui_keycaps(keys: &[String], large: bool) -> El {
     caps
 }
 
-/// `ShortcutControl.qml` — soft `UiButton` containing `KeyCaps` + 14px `edit` pencil SVG icon.
-pub fn ui_shortcut_control<S: 'static>(
+/// `ShortcutControl.qml` — soft `UiButton` containing `KeyCaps` + 14px `edit` pencil SVG icon
+/// + optional transient feedback label (`Atalho salvo` / `Não foi possível aplicar`).
+pub fn ui_shortcut_control_with_feedback<S: 'static>(
     key: impl Into<String>,
     labels: &[String],
     recording: bool,
+    feedback: &str,
+    feedback_error: bool,
     scale: f32,
     on_press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
@@ -843,7 +1426,8 @@ pub fn ui_shortcut_control<S: 'static>(
         scale,
     ));
 
-    el().key(key.into())
+    let btn = el()
+        .key(key.into())
         .role("button")
         .label("Editar atalho")
         .focusable(true)
@@ -864,7 +1448,25 @@ pub fn ui_shortcut_control<S: 'static>(
             0.14,
             0.06,
             scale,
-        ))
+        ));
+
+    if feedback.is_empty() {
+        btn
+    } else {
+        row()
+            .gap(8.0)
+            .center_y()
+            .child(
+                text(feedback)
+                    .font(theme::font_small())
+                    .color(if feedback_error {
+                        theme::danger_text()
+                    } else {
+                        theme::text_muted()
+                    }),
+            )
+            .child(btn)
+    }
 }
 
 /// Variant of `ui_button` whose press handler receives `&mut Tx` (e.g. shortcut inhibit control).
@@ -966,7 +1568,7 @@ pub fn ui_button_tx<S: 'static>(
     btn
 }
 
-/// Anchored floating glass shortcut recorder popover matching `ShortcutControl.qml`.
+/// Anchored floating Liquid Glass shortcut recorder popover matching `ShortcutControl.qml`.
 #[allow(clippy::too_many_arguments)]
 pub fn ui_shortcut_popover<S: 'static>(
     trigger_key: &str,
@@ -1021,18 +1623,15 @@ pub fn ui_shortcut_popover<S: 'static>(
 
     if let Some(msg) = status_message {
         content = content.child(
-            row()
+            text(msg)
+                .font(theme::font_small())
+                .color(if status_is_error {
+                    theme::danger_text()
+                } else {
+                    theme::text_muted()
+                })
                 .w_full()
-                .center()
-                .child(
-                    text(msg)
-                        .font(theme::font_small())
-                        .color(if status_is_error {
-                            theme::danger_text()
-                        } else {
-                            theme::text_muted()
-                        }),
-                ),
+                .wrap(),
         );
     }
 
@@ -1059,15 +1658,18 @@ pub fn ui_shortcut_popover<S: 'static>(
             )),
     );
 
-    let popover = col()
+    let popover = el()
         .key("shortcut-popover")
         .w(pop_w)
         .radius(theme::RADIUS_POPUP)
-        .fill(theme::float_tint().alpha(0.98))
-        .border(hair, theme::rim_top())
         .shadow(10.0, 22.0, theme::shadow_main())
         .anchored(trigger_key, Side::Bottom, Align::End, 8.0)
         .anchored_margin(18.0)
+        .child(ui_glass_backdrop(
+            compositor::FX_LENS_FROST,
+            theme::RADIUS_POPUP,
+            hair,
+        ))
         .child(content);
 
     el().absolute(0.0, 0.0)
@@ -1075,4 +1677,80 @@ pub fn ui_shortcut_popover<S: 'static>(
         .h_full()
         .on_press(on_backdrop)
         .child(popover)
+}
+
+/// Reusable floating Liquid Glass confirmation modal (`UiConfirm.qml`).
+#[allow(clippy::too_many_arguments)]
+pub fn ui_confirm_dialog<S: 'static>(
+    key: impl Into<String>,
+    title: String,
+    body: String,
+    cancel_key: &'static str,
+    confirm_key: &'static str,
+    cancel_label: String,
+    confirm_label: String,
+    scale: f32,
+    hair: f32,
+    on_cancel: impl Fn(&mut S) + 'static,
+    on_confirm: impl Fn(&mut S) + 'static,
+) -> El {
+    let dialog_box = el()
+        .w(360.0)
+        .radius(theme::RADIUS_POPUP)
+        .shadow(10.0, 24.0, theme::shadow_main())
+        .child(ui_glass_backdrop(
+            compositor::FX_LENS_FROST,
+            theme::RADIUS_POPUP,
+            hair,
+        ))
+        .child(
+            col()
+                .w(360.0)
+                .padding(22.0)
+                .gap(12.0)
+                .child(
+                    text(title)
+                        .font(theme::font_title())
+                        .color(theme::text())
+                        .w_full()
+                        .wrap(),
+                )
+                .child(
+                    text(body)
+                        .font(theme::font_small())
+                        .color(theme::text_muted())
+                        .w_full()
+                        .wrap(),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .justify_end()
+                        .child(ui_button(
+                            cancel_key,
+                            cancel_label,
+                            ButtonVariant::Soft,
+                            true,
+                            scale,
+                            on_cancel,
+                        ))
+                        .child(ui_button(
+                            confirm_key,
+                            confirm_label,
+                            ButtonVariant::Danger,
+                            true,
+                            scale,
+                            on_confirm,
+                        )),
+                ),
+        );
+
+    el().key(key.into())
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .fill(theme::backdrop_dim())
+        .center()
+        .child(dialog_box)
 }

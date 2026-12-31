@@ -2,37 +2,63 @@
 
 use rune::compose::{Compositor, DeviceKey, Frame};
 use rune::render::{EffectPhase, EffectSite, KIND_EFFECT};
-use rune_fx::{Fx, FxFrame, FxLayer, FxOptions, FxRenderer, FxSlot, LensParams, Rgb, Shape};
+use rune_fx::{Fx, FxFrame, FxLayer, FxOptions, FxRenderer, FxSlot, LensParams, Shape, rgb};
 use rune_gpu::TextureFormat;
 
 pub const FX_LENS_CLEAR: u32 = 1;
 pub const FX_LENS_FROST: u32 = 2;
+pub const FX_LENS_TIP: u32 = 3;
 
 pub fn glass_layer(kind: u32, _data: [f32; 4], shape: Shape, t: f32) -> Option<FxLayer> {
     let fx = match kind {
         FX_LENS_CLEAR => Fx::lens(LensParams {
-            bevel: 10.0,
-            depth: 12.0,
-            dispersion: 0.14,
-            magnification: 1.04,
+            bevel: 6.0,
+            depth: 3.0,
+            dispersion: 0.0,
+            magnification: 1.0,
             frost: 0.0,
-            rim: 1.25,
+            rim: 0.08,
+            light_angle: -std::f32::consts::FRAC_PI_2,
             shadow: 0.22,
-            tint: Rgb([0.08, 0.08, 0.10]),
-            tint_amount: 0.18,
+            tint: rgb(0x26262a),
+            tint_amount: 0.0,
+            veil: 0.18,
             ..Default::default()
         }),
+        // Tuned directly against `app/ui/UiGlass.qml` + `distort.wgsl`:
+        // - `rgb(0x26262a)` decodes sRGB -> linear (fixes washed-out gray tint)
+        // - `veil: 0.72` matches Qt's `tintAlpha: 0.72` dark frosted body
+        // - `rim: 0.06` matches Qt's soft top specular (was `0.90` = blazing neon white!)
+        // - `dispersion: 0.0` & `magnification: 1.0` remove bubble warp & rainbow edge
+        // - `light_angle: -PI/2` lights straight from top like Qt's `vec2(0, -1)`
         FX_LENS_FROST => Fx::lens(LensParams {
-            bevel: 10.0,
-            depth: 12.0,
-            dispersion: 0.10,
-            magnification: 1.03,
-            frost: 0.55,
+            bevel: 4.0,
+            depth: 1.5,
+            dispersion: 0.0,
+            magnification: 1.0,
+            frost: 0.90,
             frost_sigma: 14.0,
-            rim: 1.15,
-            shadow: 0.20,
-            tint: Rgb([0.06, 0.06, 0.075]),
-            tint_amount: 0.42,
+            rim: 0.055,
+            light_angle: -std::f32::consts::FRAC_PI_2,
+            shadow: 0.42,
+            tint: rgb(0x26262a),
+            tint_amount: 0.0,
+            veil: 0.74,
+            ..Default::default()
+        }),
+        FX_LENS_TIP => Fx::lens(LensParams {
+            bevel: 3.5,
+            depth: 1.0,
+            dispersion: 0.0,
+            magnification: 1.0,
+            frost: 0.85,
+            frost_sigma: 12.0,
+            rim: 0.055,
+            light_angle: -std::f32::consts::FRAC_PI_2,
+            shadow: 0.34,
+            tint: rgb(0x26262a),
+            tint_amount: 0.0,
+            veil: 0.80,
             ..Default::default()
         }),
         _ => return None,

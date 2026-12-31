@@ -1,14 +1,15 @@
 //! High-fidelity port of `app/ui/SettingsPage.qml` using exact OpenDitando controls
-//! (`controls.rs` + `icons.rs`) — matched to Qt vertical rhythm (`58px` rows, curved capsule rims).
+//! (`controls.rs` + `icons.rs`) — matched to Qt vertical rhythm (`58px` rows, elastic "a gota"
+//! segmented pill, frosted Liquid Glass popups and confirmation dialogs).
 
-use rune::{El, ScrollSpec, Tx, col, el, row, text};
+use rune::{El, ScrollSpec, Tx, col, el, text};
 
 use crate::app::AppState;
 use crate::logic;
 use crate::theme;
 use crate::ui::controls::{
-    self, ButtonVariant, ui_button, ui_section_card, ui_segmented, ui_select_trigger, ui_setting,
-    ui_shortcut_control, ui_switch,
+    self, ButtonVariant, ui_button, ui_confirm_dialog, ui_section_card, ui_segmented_elastic,
+    ui_select_trigger, ui_setting, ui_shortcut_control_with_feedback, ui_switch,
 };
 use crate::ui::icons::IconName;
 
@@ -44,14 +45,17 @@ pub fn view(s: &AppState, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
     } else {
         1
     };
-    let pos_seg = ui_segmented(
+    let drop_geom = s.seg_anim_start.map(|_| s.seg_pill_geometry(3.0, 90.0, 1));
+    let pos_seg = ui_segmented_elastic(
         "position-segmented",
         &[("top", t("top")), ("bottom", t("bottom"))],
         pos_idx,
+        drop_geom,
         scale,
         hair,
-        |st: &mut AppState, idx| {
+        |st: &mut AppState, idx, tx: &mut Tx| {
             let edge = if idx == 0 { "top" } else { "bottom" };
+            st.start_edge_animation(idx, tx);
             let _ = st.service.update_settings(|cfg| cfg.edge = edge.to_owned());
         },
     );
@@ -83,10 +87,12 @@ pub fn view(s: &AppState, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
         .map(|k| logic::format_shortcut_key(k, &t))
         .collect();
 
-    let shortcut_ctrl = ui_shortcut_control(
+    let shortcut_ctrl = ui_shortcut_control_with_feedback(
         "shortcut-control",
         &shortcut_labels,
         s.recording_shortcut && s.shortcut_anchor_key == "shortcut-control",
+        &s.shortcut_feedback,
+        s.shortcut_feedback_error,
         scale,
         |st: &mut AppState, tx: &mut Tx| {
             let next = !st.recording_shortcut;
@@ -94,6 +100,7 @@ pub fn view(s: &AppState, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
             st.shortcut_anchor_key = "shortcut-control".into();
             st.captured_shortcut_keys.clear();
             st.shortcut_validation_reason.clear();
+            st.shortcut_conflict_desc.clear();
             st.settings_mic_menu_open = false;
             st.settings_ret_menu_open = false;
             tx.set_inhibit_shortcuts(next);
@@ -193,59 +200,22 @@ pub fn view(s: &AppState, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
     }
 
     if s.confirm_clear_history {
-        let dialog = el()
-            .key("clear-confirm-backdrop")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .fill(theme::backdrop_dim())
-            .center()
-            .child(
-                col()
-                    .w(360.0)
-                    .padding(22.0)
-                    .gap(12.0)
-                    .radius(theme::RADIUS_POPUP)
-                    .fill(theme::float_tint())
-                    .border(hair, theme::rim_top())
-                    .shadow(10.0, 24.0, theme::shadow_main())
-                    .child(
-                        text(t("clearHistoryConfirmTitle"))
-                            .font(theme::font_title())
-                            .color(theme::text()),
-                    )
-                    .child(
-                        text(t("clearHistoryConfirmBody"))
-                            .font(theme::font_small())
-                            .color(theme::text_muted()),
-                    )
-                    .child(
-                        row()
-                            .w_full()
-                            .gap(8.0)
-                            .justify_end()
-                            .child(ui_button(
-                                "cancel-clear",
-                                t("cancel"),
-                                ButtonVariant::Soft,
-                                true,
-                                scale,
-                                |st: &mut AppState| st.confirm_clear_history = false,
-                            ))
-                            .child(ui_button(
-                                "confirm-clear",
-                                t("clearHistory"),
-                                ButtonVariant::Danger,
-                                true,
-                                scale,
-                                |st: &mut AppState| {
-                                    let _ = st.service.clear_history();
-                                    st.confirm_clear_history = false;
-                                },
-                            )),
-                    ),
-            );
-        overlays.push(dialog);
+        overlays.push(ui_confirm_dialog(
+            "clear-confirm-backdrop",
+            t("clearHistoryConfirmTitle"),
+            t("clearHistoryConfirmBody"),
+            "cancel-clear",
+            "confirm-clear",
+            t("cancel"),
+            t("clearHistory"),
+            scale,
+            hair,
+            |st: &mut AppState| st.confirm_clear_history = false,
+            |st: &mut AppState| {
+                let _ = st.service.clear_history();
+                st.confirm_clear_history = false;
+            },
+        ));
     }
 
     if let Some((ref target_ret, expired)) = s.pending_retention {
@@ -255,59 +225,22 @@ pub fn view(s: &AppState, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
             logic::arg_fmt(&t("retentionConfirmMany"), &[&expired.to_string()])
         };
         let target_clone = target_ret.clone();
-        let dialog = el()
-            .key("retention-confirm-backdrop")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .fill(theme::backdrop_dim())
-            .center()
-            .child(
-                col()
-                    .w(360.0)
-                    .padding(22.0)
-                    .gap(12.0)
-                    .radius(theme::RADIUS_POPUP)
-                    .fill(theme::float_tint())
-                    .border(hair, theme::rim_top())
-                    .shadow(10.0, 24.0, theme::shadow_main())
-                    .child(
-                        text(t("retentionConfirmTitle"))
-                            .font(theme::font_title())
-                            .color(theme::text()),
-                    )
-                    .child(
-                        text(body_text)
-                            .font(theme::font_small())
-                            .color(theme::text_muted()),
-                    )
-                    .child(
-                        row()
-                            .w_full()
-                            .gap(8.0)
-                            .justify_end()
-                            .child(ui_button(
-                                "cancel-retention",
-                                t("cancel"),
-                                ButtonVariant::Soft,
-                                true,
-                                scale,
-                                |st: &mut AppState| st.pending_retention = None,
-                            ))
-                            .child(ui_button(
-                                "confirm-retention",
-                                t("retentionConfirmAction"),
-                                ButtonVariant::Danger,
-                                true,
-                                scale,
-                                move |st: &mut AppState| {
-                                    let _ = st.service.apply_retention(&target_clone, st.now_ms);
-                                    st.pending_retention = None;
-                                },
-                            )),
-                    ),
-            );
-        overlays.push(dialog);
+        overlays.push(ui_confirm_dialog(
+            "retention-confirm-backdrop",
+            t("retentionConfirmTitle"),
+            body_text,
+            "cancel-retention",
+            "confirm-retention",
+            t("cancel"),
+            t("retentionConfirmAction"),
+            scale,
+            hair,
+            |st: &mut AppState| st.pending_retention = None,
+            move |st: &mut AppState| {
+                let _ = st.service.apply_retention(&target_clone, st.now_ms);
+                st.pending_retention = None;
+            },
+        ));
     }
 
     let version_line = format!(

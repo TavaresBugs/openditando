@@ -491,6 +491,38 @@ pub fn format_count(
     arg_fmt(&t(key), &[&fmt_num(count as f64)])
 }
 
+pub fn format_day_tooltip(
+    cell: &HeatmapCell,
+    now_ms: i64,
+    t: &dyn Fn(&str) -> String,
+    fmt_num: &dyn Fn(f64) -> String,
+) -> String {
+    if cell.future {
+        return String::new();
+    }
+    let date_str = format_date_label(&cell.key, now_ms, t);
+    if cell.count == 0 {
+        return format!("{date_str} · {}", t("noDictationsDay"));
+    }
+    let dict_str = format_count(
+        cell.count,
+        "dictationCountOne",
+        "dictationCountMany",
+        None,
+        t,
+        fmt_num,
+    );
+    let words_str = format_count(
+        cell.words,
+        "wordCountOne",
+        "wordCountMany",
+        None,
+        t,
+        fmt_num,
+    );
+    format!("{date_str} · {dict_str} · {words_str}")
+}
+
 pub fn format_wpm(wpm: u64, t: &dyn Fn(&str) -> String, fmt_num: &dyn Fn(f64) -> String) -> String {
     if wpm == 0 {
         t("wpmEmpty")
@@ -823,6 +855,255 @@ pub fn is_function_key(key: &str) -> bool {
     false
 }
 
+pub fn base_of(code: &str) -> String {
+    code.split(&['-', '_'][..])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+pub fn language_name(code: &str, t: &dyn Fn(&str) -> String) -> String {
+    let key = format!("language.{code}");
+    let tr = t(&key);
+    if tr == key {
+        let base_key = format!("language.{}", base_of(code));
+        let base_tr = t(&base_key);
+        if base_tr == base_key {
+            code.to_uppercase()
+        } else {
+            base_tr
+        }
+    } else {
+        tr
+    }
+}
+
+pub fn download_status_text(
+    bytes: u64,
+    total: u64,
+    rate: f64,
+    paused: bool,
+    t: &dyn Fn(&str) -> String,
+    fmt_num: &dyn Fn(f64) -> String,
+) -> String {
+    let got_mb = bytes as f64 / 1_000_000.0;
+    let tot_mb = total as f64 / 1_000_000.0;
+    let got_str = fmt_num(got_mb);
+    let tot_str = fmt_num(tot_mb);
+    let size_text = arg_fmt(&t("downloadOf"), &[&got_str, &tot_str]);
+    if paused {
+        return format!("{} · {size_text}", t("pausedLabel"));
+    }
+    if rate > 0.0 && total > bytes {
+        let eta = ((total - bytes) as f64 / rate).ceil().max(1.0);
+        let key = if is_singular_duration(eta) {
+            "timeLeftOne"
+        } else {
+            "timeLeft"
+        };
+        let dur = format_duration(eta, t, fmt_num);
+        return format!("{size_text} · {}", arg_fmt(&t(key), &[&dur]));
+    }
+    size_text
+}
+
+pub fn format_found_model_name(name: &str, t: &dyn Fn(&str) -> String) -> String {
+    let s = name.trim();
+    if s.is_empty() {
+        return String::new();
+    }
+    let port = s
+        .strip_prefix("Servidor local (porta ")
+        .and_then(|r| r.strip_suffix(')'))
+        .or_else(|| {
+            s.strip_prefix("Local server (:")
+                .and_then(|r| r.strip_suffix(')'))
+        });
+    if let Some(p) = port {
+        if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) {
+            let tmpl = t("localServerPort");
+            if !tmpl.is_empty() && tmpl != "localServerPort" {
+                return arg_fmt(&tmpl, &[p]);
+            }
+            return format!("Servidor Local (Porta {p})");
+        }
+    }
+    s.to_owned()
+}
+
+pub fn format_found_model_detail(detail: &str, t: &dyn Fn(&str) -> String) -> String {
+    let s = detail.trim();
+    if s.is_empty() {
+        return String::new();
+    }
+    s.split(" · ")
+        .map(|part| {
+            let p = part.trim();
+            if p.is_empty() {
+                return String::new();
+            }
+            let lower = p.to_ascii_lowercase();
+            if lower.starts_with("http://")
+                || lower.starts_with("https://")
+                || p.starts_with('/')
+                || p.starts_with("~/")
+            {
+                return p.to_owned();
+            }
+            if lower == "neste computador" || lower == "this computer" {
+                return t("here");
+            }
+            if lower == "internet" {
+                return t("internet");
+            }
+            let mut chars = p.chars();
+            match chars.next() {
+                Some(first) if first.is_lowercase() => {
+                    first.to_uppercase().collect::<String>() + chars.as_str()
+                }
+                _ => p.to_owned(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+pub fn shortcut_keys_from_binds(binds: &[serde_json::Value]) -> Vec<String> {
+    let Some(bind) = binds.iter().find(|one| {
+        let desc = one
+            .get("description")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        desc.ends_with("ditando") || desc.ends_with("ditando)")
+    }) else {
+        return Vec::new();
+    };
+    let mask = bind
+        .get("modmask")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
+    let mut out = Vec::new();
+    for (bit, name) in [(64, "SUPER"), (4, "CTRL"), (8, "ALT"), (1, "SHIFT")] {
+        if mask & bit != 0 {
+            out.push(name.to_owned());
+        }
+    }
+    let key = bind
+        .get("key")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_uppercase())
+        .unwrap_or_else(|| {
+            let kc = bind
+                .get("keycode")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+            format!("CODE:{kc}")
+        });
+    out.push(key);
+    out
+}
+
+pub fn safe_lua_shortcut(keys: &[String]) -> String {
+    let check = validate_shortcut_keys(keys);
+    if !check.ok {
+        return String::new();
+    }
+    let joined = check.keys.join(" + ");
+    if joined
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b' ' | b'+'))
+    {
+        joined
+    } else {
+        String::new()
+    }
+}
+
+pub fn equal_shortcut_keys(a: &[String], b: &[String]) -> bool {
+    let ra = validate_shortcut_keys(a);
+    let rb = validate_shortcut_keys(b);
+    ra.ok && rb.ok && ra.keys == rb.keys
+}
+
+pub fn find_shortcut_conflict(
+    keys: &[String],
+    binds: &[serde_json::Value],
+    t: &dyn Fn(&str) -> String,
+) -> String {
+    let check = validate_shortcut_keys(keys);
+    if !check.ok || check.keys.is_empty() {
+        return String::new();
+    }
+    let mut mask = 0u64;
+    for m in &check.keys[..check.keys.len() - 1] {
+        mask |= match m.as_str() {
+            "SUPER" => 64,
+            "CTRL" => 4,
+            "ALT" => 8,
+            "SHIFT" => 1,
+            _ => 0,
+        };
+    }
+    let main_key = &check.keys[check.keys.len() - 1];
+    for b in binds {
+        let submap = b
+            .get("submap")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        if !submap.is_empty() {
+            continue;
+        }
+        let desc = b
+            .get("description")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        let desc_lower = desc.to_ascii_lowercase();
+        if desc_lower.ends_with("ditando") || desc_lower.ends_with("ditando)") {
+            continue;
+        }
+        let mut b_key = b
+            .get("key")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_ascii_uppercase();
+        if b_key == "PRIOR" {
+            b_key = "PAGE_UP".into();
+        } else if b_key == "NEXT" {
+            b_key = "PAGE_DOWN".into();
+        }
+        let b_mask = b
+            .get("modmask")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
+        if b_mask == mask && b_key == *main_key {
+            let label = desc.trim().to_owned();
+            if !label.is_empty() {
+                return label;
+            }
+            let arg = b
+                .get("arg")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if !arg.is_empty() {
+                return arg.to_owned();
+            }
+            let disp = b
+                .get("dispatcher")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if !disp.is_empty() {
+                return disp.to_owned();
+            }
+            return t("shortcutOtherCommand");
+        }
+    }
+    String::new()
+}
+
 pub fn validate_shortcut_keys(keys: &[String]) -> ShortcutValidation {
     let mut mods: Vec<&'static str> = Vec::new();
     let mut main: Option<String> = None;
@@ -854,6 +1135,18 @@ pub fn validate_shortcut_keys(keys: &[String]) -> ShortcutValidation {
             keys: Vec::new(),
             text: String::new(),
             error: "needModifier",
+        };
+    }
+    if mods.len() == 1
+        && mods[0] == "SHIFT"
+        && main_key.len() == 1
+        && main_key.as_bytes()[0].is_ascii_uppercase()
+    {
+        return ShortcutValidation {
+            ok: false,
+            keys: Vec::new(),
+            text: String::new(),
+            error: "shift-letter",
         };
     }
     let mut ordered: Vec<String> = mods.into_iter().map(str::to_owned).collect();
@@ -998,6 +1291,29 @@ mod tests {
         assert_eq!(r.text, "ALT+SPACE");
         assert!(!validate_shortcut_keys(&["a".into()]).ok);
         assert!(validate_shortcut_keys(&["F9".into()]).ok);
+        assert_eq!(
+            validate_shortcut_keys(&["SHIFT".into(), "A".into()]).error,
+            "shift-letter"
+        );
+        assert_eq!(
+            safe_lua_shortcut(&["alt".into(), "space".into()]),
+            "ALT + SPACE"
+        );
+
+        let binds = vec![
+            serde_json::json!({ "modmask": 8, "key": "SPACE", "description": "Ditado (Ditando)" }),
+            serde_json::json!({ "modmask": 64, "key": "T", "description": "Abrir Terminal" }),
+        ];
+        let t_simple = |k: &str| k.to_owned();
+        assert_eq!(shortcut_keys_from_binds(&binds), vec!["ALT", "SPACE"]);
+        assert_eq!(
+            find_shortcut_conflict(&["SUPER".into(), "T".into()], &binds, &t_simple),
+            "Abrir Terminal"
+        );
+        assert_eq!(
+            find_shortcut_conflict(&["ALT".into(), "SPACE".into()], &binds, &t_simple),
+            ""
+        );
 
         let now = 100 * 86_400_000i64;
         let h = vec![

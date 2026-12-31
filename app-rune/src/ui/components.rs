@@ -1,14 +1,15 @@
 //! Shared UI primitives mirroring `app/ui/SectionTitle.qml`, `UiCard.qml`, `UiSetting.qml`,
-//! `KeyCaps.qml`, `Badge`, and single-bitmap full-width `Heatmap.qml`.
+//! `KeyCaps.qml`, `Badge`, and interactive single-bitmap full-width `Heatmap.qml` with `UiTip`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
-use rune::{El, Pixels, SvgRasterOptions, col, el, text};
+use rune::{Color, El, Pixels, PointerEvent, SvgRasterOptions, Tx, col, el, text};
 
-use crate::logic::YearHeatmap;
+use crate::logic::{self, YearHeatmap};
 use crate::theme;
+use crate::ui::controls;
 
 thread_local! {
     static HEATMAP_CACHE: RefCell<HashMap<(u32, u32, u64), Pixels>> = RefCell::new(HashMap::new());
@@ -72,10 +73,32 @@ pub fn empty_state(message: &str, _hair: f32) -> El {
         )
 }
 
-/// Full-width 53x7 year heatmap mirroring `app/ui/Heatmap.qml`:
-/// Rasterizes all 371 cells into **1 cached `Pixels` bitmap** (just like Qt's single GPU
-/// `ShaderEffect` over a 53x7 PGM texture), avoiding 371 layout nodes in Rune.
-pub fn heatmap_view(hm: &YearHeatmap, available_width: f32, scale: f32) -> El {
+fn level_color(level: u8) -> Color {
+    match level {
+        0 => Color::WHITE.alpha(0.09),
+        1 => theme::accent().alpha(0.28),
+        2 => theme::accent().alpha(0.50),
+        3 => theme::accent().alpha(0.75),
+        _ => theme::accent(),
+    }
+}
+
+/// Interactive full-width 53x7 year heatmap mirroring `app/ui/Heatmap.qml`:
+/// - Rasterizes all 371 cells into **1 cached `Pixels` bitmap** (0 layout nodes per cell).
+/// - Tracks hover via `.on_pointer_move_local` to draw **1 popped hover cell** (`1.28x`) and
+///   a floating Liquid Glass `UiTip` tooltip balloon with date + dictations + words.
+#[allow(clippy::too_many_arguments)]
+pub fn heatmap_view<S: 'static>(
+    hm: &YearHeatmap,
+    available_width: f32,
+    hovered_idx: Option<usize>,
+    now_ms: i64,
+    scale: f32,
+    hair: f32,
+    t: &dyn Fn(&str) -> String,
+    fmt_int: &dyn Fn(f64) -> String,
+    on_hover: impl Fn(&mut S, Option<usize>) + Clone + 'static,
+) -> El {
     let weeks = hm.weeks.max(1);
     let cell_gap = 3.0f32;
     let width = available_width.max(240.0);
@@ -146,7 +169,6 @@ pub fn heatmap_view(hm: &YearHeatmap, available_width: f32, scale: f32) -> El {
         {
             out.replace(ow, oh, rgba);
         }
-        // Keep cache tiny across live window resizes.
         let mut map = cache.borrow_mut();
         if map.len() > 8 {
             map.clear();
@@ -155,8 +177,69 @@ pub fn heatmap_view(hm: &YearHeatmap, available_width: f32, scale: f32) -> El {
         out
     });
 
-    col()
-        .w_full()
-        .child(months_row)
-        .child(el().size(grid_w, grid_h).pixels(&px).a11y_hidden())
+    // Future cell mask stored compactly for pointer hit-testing without cloning full cells.
+    let futures: Vec<bool> = hm.cells.iter().map(|c| c.future).collect();
+    let on_hover_leave = on_hover.clone();
+    let mut cells_area = el()
+        .key("heatmap-cells")
+        .size(grid_w, grid_h)
+        .on_pointer_move_local(move |st: &mut S, ev: PointerEvent, _tx: &mut Tx| {
+            let c = (ev.x / col_step).floor() as isize;
+            let r = (ev.y / row_step).floor() as isize;
+            if c < 0 || c >= weeks as isize || r < 0 || r >= 7 {
+                on_hover(st, None);
+                return;
+            }
+            let idx = (c as usize) * 7 + (r as usize);
+            if futures.get(idx).copied().unwrap_or(true) {
+                on_hover(st, None);
+            } else {
+                on_hover(st, Some(idx));
+            }
+        })
+        .on_hover_change(move |st: &mut S, inside: bool, _tx: &mut Tx| {
+            if !inside {
+                on_hover_leave(st, None);
+            }
+        })
+        .child(el().size(grid_w, grid_h).pixels(&px).a11y_hidden());
+
+    let mut tip_el: Option<El> = None;
+    if let Some(idx) = hovered_idx {
+        if let Some(cell) = hm.cells.get(idx) {
+            if !cell.future {
+                let cx = (cell.col as f32 * col_step).round();
+                let cy = cell.row as f32 * row_step;
+                cells_area = cells_area.child(
+                    el().absolute(cx, cy)
+                        .size(cell_size, cell_size)
+                        .radius(cell_r)
+                        .fill(level_color(cell.level))
+                        .scale(1.28)
+                        .a11y_hidden(),
+                );
+                let tip_text = logic::format_day_tooltip(cell, now_ms, t, fmt_int);
+                if !tip_text.is_empty() {
+                    let tip_w = (controls::inter_text_width(&tip_text, 12.0, false) + 24.0).ceil();
+                    let tip_h = 28.0f32;
+                    let tx_pos = (cx + cell_size * 0.5 - tip_w * 0.5)
+                        .clamp(0.0, (grid_w - tip_w).max(0.0))
+                        .round();
+                    let ty_abs = month_row_h + cy;
+                    let ty_pos = if ty_abs - tip_h - 7.0 >= 0.0 {
+                        (ty_abs - tip_h - 7.0).round()
+                    } else {
+                        (ty_abs + cell_size + 7.0).round()
+                    };
+                    tip_el = Some(controls::ui_tip(tip_text, tx_pos, ty_pos, hair));
+                }
+            }
+        }
+    }
+
+    let mut root = col().w_full().child(months_row).child(cells_area);
+    if let Some(tip) = tip_el {
+        root = root.child(tip);
+    }
+    root
 }

@@ -128,6 +128,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "rune",
+ "rune-fs-watch",
  "rune-fx",
  "rune-gpu",
  "rune-kit",
@@ -347,6 +348,14 @@ version = "0.1.0"
 dependencies = [
  "rune-alloc",
  "rune-unicode",
+]
+
+[[package]]
+name = "rune-fs-watch"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "rune-win32",
 ]
 
 [[package]]

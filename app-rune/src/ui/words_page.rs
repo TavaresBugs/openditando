@@ -1,17 +1,48 @@
 //! High-fidelity port of `app/ui/WordsPage.qml`:
-//! - Long 46px capsule `UiField` with embedded brown-gradient `Adicionar` button inside
-//! - Flat `UiCard` rows (50px compact) with quiet `trash` icon button on the right.
+//! - Long 46px capsule `UiField` with embedded brown-gradient `Adicionar` button + `Enter`/`Esc`
+//! - Inline validation message
+//! - Flat `UiCard` rows (50px compact) with hover `edit` icon and inline confirm-in-place `"Apagar?"`.
 
-use rune::{El, ScrollSpec, TextEdit, col, el, row, text};
+use rune::{Color, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text};
 use rune_kit::{Kit, TextInput};
 
 use crate::app::AppState;
 use crate::theme;
 use crate::ui::components;
 use crate::ui::controls::{
-    self, ButtonVariant, ui_action_field, ui_button, ui_card, ui_icon_button,
+    self, ButtonVariant, ui_action_field, ui_button, ui_card, ui_confirm_icon_button,
+    ui_icon_button,
 };
 use crate::ui::icons::IconName;
+
+fn submit_word(st: &mut AppState) {
+    let word = st.word_input.text.trim().to_owned();
+    if word.is_empty() {
+        st.word_error = st.tr.t("form.word");
+        return;
+    }
+    let heard = st.heard_input.text.clone();
+    let before = st.editing_word_before.clone();
+    if st
+        .service
+        .add_word_replacing(&word, &heard, before.as_deref())
+        .is_ok()
+    {
+        st.word_input.clear();
+        st.heard_input.clear();
+        st.editing_word_index = None;
+        st.editing_word_before = None;
+        st.word_error.clear();
+    }
+}
+
+fn reset_form(st: &mut AppState) {
+    st.editing_word_index = None;
+    st.editing_word_before = None;
+    st.word_input.clear();
+    st.heard_input.clear();
+    st.word_error.clear();
+}
 
 pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
     let t = |key: &str| s.tr.t(key);
@@ -31,16 +62,12 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
         k,
         scale,
         hair,
-        |st: &mut AppState| &mut st.word_input,
         |st: &mut AppState| {
-            let word = st.word_input.text.clone();
-            let heard = st.heard_input.text.clone();
-            if st.service.add_word(&word, &heard).is_ok() {
-                st.word_input.clear();
-                st.heard_input.clear();
-                st.editing_word_index = None;
-            }
+            st.word_error.clear();
+            &mut st.word_input
         },
+        submit_word,
+        reset_form,
     );
 
     let mut content = col()
@@ -57,14 +84,34 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
         .child(el().h(14.0))
         .child(action_field);
 
+    if !s.word_error.is_empty() {
+        content = content.child(el().h(6.0)).child(
+            text(&s.word_error)
+                .font(theme::font_small())
+                .color(theme::danger_text()),
+        );
+    }
+
     if is_editing {
         let mut input_kit = k.clone();
-        input_kit.c.bg_base = rune::Color::TRANSPARENT;
+        input_kit.c.bg_base = Color::TRANSPARENT;
         let heard_input = TextInput::new(&s.heard_input)
             .plain()
             .placeholder(t("form.heard"))
             .on_edit(|st: &mut AppState| &mut st.heard_input)
-            .build(&input_kit);
+            .on_key_preview(|st: &mut AppState, ev: &KeyEvent, _tx: &mut Tx| {
+                if ev.key == Key::Enter {
+                    submit_word(st);
+                    return true;
+                }
+                if ev.key == Key::Escape {
+                    reset_form(st);
+                    return true;
+                }
+                false
+            })
+            .build(&input_kit)
+            .key("heard-input");
 
         content = content.child(el().h(10.0)).child(
             col()
@@ -92,11 +139,7 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
                             ButtonVariant::Soft,
                             true,
                             scale,
-                            |st: &mut AppState| {
-                                st.editing_word_index = None;
-                                st.word_input.clear();
-                                st.heard_input.clear();
-                            },
+                            reset_form,
                         )),
                 )
                 .child(
@@ -124,7 +167,12 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
                     Some(entry.heard.join(", "))
                 };
                 let word_clone = entry.word.clone();
+                let word_edit = entry.word.clone();
                 let heard_csv = entry.heard.join(", ");
+                let heard_edit = heard_csv.clone();
+                let confirm_key = format!("word-{idx}");
+                let confirming = s.confirm_delete_key.as_deref() == Some(confirm_key.as_str());
+                let confirm_arm = confirm_key.clone();
 
                 let mut text_col = col().grow(1.0).min_w(0.0).gap(1.0).child(
                     text(&entry.word)
@@ -146,29 +194,53 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
                     .pl(theme::ROW_PAD_X)
                     .pr(8.0)
                     .py(8.0)
+                    .hover_fill(theme::l1())
                     .center_y()
                     .gap(12.0)
                     .on_press(move |st: &mut AppState| {
                         st.editing_word_index = Some(idx);
+                        st.editing_word_before = Some(word_clone.clone());
                         st.word_input = TextEdit::new(word_clone.clone());
                         st.heard_input = TextEdit::new(heard_csv.clone());
+                        st.word_error.clear();
                     })
                     .child(text_col)
-                    .child(ui_icon_button(
-                        format!("del-word-{idx}"),
-                        t("confirmDelete"),
-                        IconName::Trash,
-                        theme::HEX_TEXT_MUTED,
-                        scale,
-                        move |st: &mut AppState| {
-                            if st.editing_word_index == Some(idx) {
-                                st.editing_word_index = None;
-                                st.word_input.clear();
-                                st.heard_input.clear();
-                            }
-                            let _ = st.service.remove_word(idx);
-                        },
-                    ))
+                    .child(
+                        row()
+                            .gap(2.0)
+                            .center_y()
+                            .child(ui_icon_button(
+                                format!("edit-word-{idx}"),
+                                t("form.change"),
+                                IconName::Edit,
+                                theme::HEX_TEXT_MUTED,
+                                scale,
+                                move |st: &mut AppState| {
+                                    st.editing_word_index = Some(idx);
+                                    st.editing_word_before = Some(word_edit.clone());
+                                    st.word_input = TextEdit::new(word_edit.clone());
+                                    st.heard_input = TextEdit::new(heard_edit.clone());
+                                    st.word_error.clear();
+                                },
+                            ))
+                            .child(ui_confirm_icon_button(
+                                format!("del-word-{idx}"),
+                                t("confirmDelete"),
+                                confirming,
+                                scale,
+                                move |st: &mut AppState, tx: &mut Tx| {
+                                    st.arm_confirm_delete(confirm_arm.clone(), tx);
+                                },
+                                move |st: &mut AppState, _tx: &mut Tx| {
+                                    st.confirm_delete_key = None;
+                                    st.confirm_delete_deadline = None;
+                                    if st.editing_word_index == Some(idx) {
+                                        reset_form(st);
+                                    }
+                                    let _ = st.service.remove_word(idx);
+                                },
+                            )),
+                    )
             })
             .collect();
         content = content.child(ui_card(rows, hair));

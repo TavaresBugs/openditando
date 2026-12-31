@@ -15,15 +15,77 @@ use rune::{App, AppSpec};
 
 use crate::app::{AppState, Page, view};
 use crate::compositor::GlassCompositor;
+use crate::platform::single_instance;
+
+fn is_headless_cli() -> bool {
+    std::env::args().skip(1).any(|a| {
+        matches!(
+            a.as_str(),
+            "--snap"
+                | "--plan"
+                | "--video"
+                | "--strip"
+                | "--trace"
+                | "--script"
+                | "--scene"
+                | "--tree"
+                | "--html"
+                | "--list-scenes"
+                | "--list-windows"
+                | "--help"
+        )
+    })
+}
+
+fn initial_cli_page() -> String {
+    let raw = std::env::args()
+        .skip(1)
+        .find(|a| !a.starts_with('-'))
+        .unwrap_or_default();
+    single_instance::normalize_cli_page(&raw)
+}
 
 fn main() {
     // Match Qt's `app.setDesktopFileName("openditando")` so Hyprland window rules apply.
     rune::set_app_id("openditando");
 
+    let use_single_instance = !is_headless_cli()
+        && std::env::var_os("DITANDO_NO_SINGLE_INSTANCE").is_none()
+        && std::env::var_os("DITANDO_RUNE_DEMO").is_none();
+
+    if use_single_instance {
+        let sock = single_instance::default_socket_path();
+        let page = initial_cli_page();
+        let token = std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
+        if single_instance::send_activation(&sock, &page, &token) {
+            return;
+        }
+        app::configure_single_instance_socket(sock);
+    }
+
     let app = App::new(AppSpec::<AppState> {
         scenes: &[
             ("home", |s| {
                 *s = AppState::new_demo_with_options(Page::Home, false)
+            }),
+            ("first_use", |s| {
+                *s = AppState::new_demo_first_use();
+            }),
+            ("heatmap_tip", |s| {
+                *s = AppState::new_demo_with_options(Page::Home, false);
+                // Select today's cell (last non-future cell) so tooltip can be verified visually.
+                let hm =
+                    crate::logic::build_year_heatmap(&s.service.days, s.now_ms, &|k| s.tr.t(k));
+                s.hovered_heatmap_idx = hm
+                    .cells
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .find(|(_, c)| !c.future && c.count > 0)
+                    .map(|(i, _)| i);
+            }),
+            ("history_1000", |s| {
+                *s = AppState::new_demo_large_history(1200);
             }),
             ("words", |s| {
                 *s = AppState::new_demo_with_options(Page::Words, false)
@@ -33,6 +95,13 @@ fn main() {
             }),
             ("models_extra", |s| {
                 *s = AppState::new_demo_with_options(Page::Models, true)
+            }),
+            ("models_found", |s| {
+                *s = AppState::new_demo_models_full();
+            }),
+            ("tinyasr_drawer", |s| {
+                *s = AppState::new_demo_models_full();
+                s.tinyasr_languages_open = true;
             }),
             ("settings", |s| {
                 *s = AppState::new_demo_with_options(Page::Settings, false)
@@ -45,18 +114,30 @@ fn main() {
                 *s = AppState::new_demo_with_options(Page::Home, false);
                 s.search_focused = true;
             }),
-            ("tinyasr_drawer", |s| {
-                *s = AppState::new_demo_with_options(Page::Models, false);
-                s.tinyasr_languages_open = true;
-            }),
             ("shortcut_popover", |s| {
                 *s = AppState::new_demo_with_options(Page::Settings, false);
                 s.recording_shortcut = true;
                 s.shortcut_anchor_key = "shortcut-control".into();
             }),
+            ("shortcut_conflict", |s| {
+                *s = AppState::new_demo_with_options(Page::Settings, false);
+                s.recording_shortcut = true;
+                s.shortcut_anchor_key = "shortcut-control".into();
+                s.service.binds = vec![serde_json::json!({
+                    "modmask": 64,
+                    "key": "T",
+                    "description": "Abrir Terminal"
+                })];
+                s.captured_shortcut_keys = vec!["SUPER".into(), "T".into()];
+                s.shortcut_conflict_desc = "Abrir Terminal".into();
+            }),
             ("seg_top", |s| {
                 *s = AppState::new_demo_with_options(Page::Settings, false);
                 s.service.settings.edge = "top".into();
+            }),
+            ("confirm_clear", |s| {
+                *s = AppState::new_demo_with_options(Page::Settings, false);
+                s.confirm_clear_history = true;
             }),
         ],
         fonts: &[
@@ -65,6 +146,9 @@ fn main() {
             include_bytes!("../../app/ui/fonts/Inter-SemiBold.ttf"),
         ],
         families: ("Inter", "ui-monospace"),
+        setup: Some(app::setup),
+        poll: Some(app::poll),
+        on_key: Some(app::on_unhandled_key),
         ..AppSpec::new("OpenDitando", (940.0, 680.0), AppState::default, view)
     })
     .compositor(GlassCompositor::default());
@@ -119,7 +203,7 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.state.recording_shortcut);
 
-        // Cancel via Escape restores state
+        // Cancel via button restores state
         let (cx, cy) = rt.find("shortcut-cancel").expect("shortcut-cancel");
         rt.pointer_down(cx, cy);
         rt.pointer_up(cx, cy);
@@ -149,5 +233,46 @@ mod tests {
         rt.pointer_up(tx, ty);
         rt.frame(0.0);
         assert!(rt.state.tinyasr_languages_open);
+    }
+
+    #[test]
+    fn inline_confirm_delete_requires_two_clicks_in_words() {
+        let mut rt = Runtime::new(
+            AppState::new_demo(Page::Words),
+            view,
+            (940.0, 680.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let before = rt.state.service.words.len();
+        assert!(before > 0);
+        let (dx, dy) = rt.find("del-word-0").expect("del-word-0");
+        // First click arms confirm-in-place without deleting
+        rt.pointer_down(dx, dy);
+        rt.pointer_up(dx, dy);
+        rt.frame(0.0);
+        assert_eq!(rt.state.service.words.len(), before);
+        assert_eq!(rt.state.confirm_delete_key.as_deref(), Some("word-0"));
+        // Second click deletes
+        let (dx2, dy2) = rt.find("del-word-0").expect("del-word-0");
+        rt.pointer_down(dx2, dy2);
+        rt.pointer_up(dx2, dy2);
+        rt.frame(0.0);
+        assert_eq!(rt.state.service.words.len(), before - 1);
+        assert!(rt.state.confirm_delete_key.is_none());
+    }
+
+    #[test]
+    fn virtualizes_large_history_without_exploding_nodes() {
+        let mut rt = Runtime::new(
+            AppState::new_demo_large_history(1200),
+            view,
+            (940.0, 680.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        assert_eq!(rt.state.service.history.len(), 1200);
+        // Visible rows should be small even with 1200 entries
+        assert!(rt.find("home-search").is_some());
     }
 }

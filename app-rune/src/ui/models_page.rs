@@ -1,17 +1,22 @@
-//! High-fidelity port of `app/ui/ModelsPage.qml`, `TinyAsrCard.qml`, and `ModelPlugForm.qml`
-//! including the collapsible `Idiomas do TinyASR` drawer and real `add_model_recipe` submission.
+//! High-fidelity port of `app/ui/ModelsPage.qml`, `TinyAsrCard.qml`, and `ModelPlugForm.qml`:
+//! - Collapsible `Idiomas do TinyASR` drawer with language switches, extra languages when
+//!   another model is active, installed pack removal (`confirmInPlace`), and resumable
+//!   `UiDownload` capsules for available packs
+//! - `Outros Modelos` with inline confirm-in-place removal
+//! - `Encontrados neste Computador` (`found_models`) one-click add
+//! - `ModelPlugForm` with `Enter` submit, resumable `UiDownload` bar, and copy feedback.
 
 use std::f32::consts::PI;
 
-use rune::{El, ScrollSpec, Tx, col, el, row, text};
+use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Kit, TextInput};
 
 use crate::app::AppState;
 use crate::logic;
 use crate::theme;
 use crate::ui::controls::{
-    self, ButtonVariant, ui_action_field, ui_button, ui_button_with_icon, ui_card, ui_search,
-    ui_setting, ui_switch,
+    self, ButtonVariant, ui_action_field, ui_button, ui_button_with_icon, ui_card,
+    ui_confirm_icon_button, ui_download_bar, ui_download_capsule, ui_search, ui_setting, ui_switch,
 };
 use crate::ui::icons::{IconName, icon};
 
@@ -34,6 +39,7 @@ fn plain_capsule_field<S: 'static>(
     k: &Kit,
     hair: f32,
     on_edit: impl for<'a> Fn(&'a mut S) -> &'a mut rune::TextEdit + 'static,
+    on_enter: impl Fn(&mut S) + 'static,
 ) -> El {
     let mut input_kit = k.clone();
     input_kit.c.bg_base = rune::Color::TRANSPARENT;
@@ -41,7 +47,15 @@ fn plain_capsule_field<S: 'static>(
         .plain()
         .placeholder(placeholder)
         .on_edit(on_edit)
-        .build(&input_kit);
+        .on_key_preview(move |st: &mut S, ev: &KeyEvent, _tx: &mut Tx| {
+            if ev.key == Key::Enter {
+                on_enter(st);
+                return true;
+            }
+            false
+        })
+        .build(&input_kit)
+        .key(format!("{key}-input"));
 
     el().key(key)
         .w_full()
@@ -54,22 +68,41 @@ fn plain_capsule_field<S: 'static>(
         .child(input)
 }
 
+fn submit_model_recipe(st: &mut AppState) {
+    let target_text = st.model_target_input.text.trim();
+    if target_text.is_empty()
+        || st.service.adding_model
+        || logic::classify_model_target(target_text) == "hf-page"
+    {
+        return;
+    }
+    let recipe = logic::build_model_recipe(
+        st.model_name_input.text.trim(),
+        &st.model_target_input.text,
+        &st.model_field_input.text,
+        &st.model_key_input.text,
+    );
+    let was_offline = !st.service.engine_path.is_file();
+    if st.service.start_add_model_recipe(recipe).is_ok() && was_offline {
+        st.model_target_input.clear();
+        st.model_name_input.clear();
+        st.model_field_input.clear();
+        st.model_key_input.clear();
+    }
+}
+
 pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
     let t = |key: &str| s.tr.t(key);
+    let grp = s.tr.group_sep().to_owned();
+    let dec = s.tr.decimal_sep().to_owned();
+    let fmt_int = |v: f64| logic::format_number(v, None, &grp, &dec);
+    let fmt_mb = |v: f64| logic::format_number(v, Some(1), &grp, &dec);
+
     let active_id = s.service.settings.model.as_str();
     let tiny_active = active_id.is_empty();
+    let any_pack_downloading = !s.service.downloading.is_empty();
 
-    let installed_packs: Vec<_> = s.service.packs.iter().filter(|p| p.installed).collect();
-    let lang_summary = if installed_packs.is_empty() {
-        t("tinyAsrLanguagesNone")
-    } else if installed_packs.len() == 1 {
-        logic::arg_fmt(&t("tinyAsrLanguagesOne"), &["1"])
-    } else {
-        logic::arg_fmt(
-            &t("tinyAsrLanguagesMany"),
-            &[&installed_packs.len().to_string()],
-        )
-    };
+    let lang_summary = s.service.active_languages_summary(&t, &fmt_int);
 
     let mut tiny_rows = vec![
         ui_setting(
@@ -138,6 +171,9 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
     ];
 
     if s.tinyasr_languages_open {
+        let (inst_langs, _extra_langs) = s.service.language_items(&t);
+        let (inst_packs, avail_packs) = s.service.pack_catalog(&t, &fmt_int);
+
         if !tiny_active {
             tiny_rows.push(
                 el().w_full().px(theme::ROW_PAD_X).py(10.0).child(
@@ -148,7 +184,7 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
             );
         }
 
-        if installed_packs.is_empty() {
+        if inst_langs.is_empty() {
             tiny_rows.push(
                 el().w_full().px(theme::ROW_PAD_X).py(11.0).child(
                     text(t("noLanguagesYet"))
@@ -157,51 +193,84 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
                 ),
             );
         } else {
-            for pack in &installed_packs {
-                for pl in &pack.languages {
-                    let code = pl.code.clone();
-                    let label_key = format!("lang.{code}");
-                    let translated = t(&label_key);
-                    let display = if translated == label_key {
-                        code.to_uppercase()
-                    } else {
-                        translated
-                    };
-                    let enabled = s.service.settings.languages.iter().any(|l| l == &code);
-                    let code_cb = code.clone();
-                    tiny_rows.push(
-                        row()
-                            .key(format!("lang-row-{code}"))
-                            .w_full()
-                            .min_h(theme::ROW_HEIGHT_COMPACT)
-                            .px(theme::ROW_PAD_X)
-                            .center_y()
-                            .gap(12.0)
-                            .child(
-                                text(display.clone())
-                                    .font(theme::font_body())
-                                    .color(theme::text())
-                                    .grow(1.0)
-                                    .min_w(0.0),
-                            )
-                            .child(ui_switch(
-                                format!("lang-switch-{code}"),
-                                display,
-                                enabled,
-                                hair,
-                                move |st: &mut AppState| {
-                                    let on =
-                                        st.service.settings.languages.iter().any(|l| l == &code_cb);
-                                    let _ = st.service.set_language(&code_cb, !on);
-                                },
-                            )),
-                    );
-                }
+            for item in inst_langs {
+                let code_cb = item.code.clone();
+                tiny_rows.push(
+                    row()
+                        .key(format!("lang-row-{}", item.code))
+                        .w_full()
+                        .min_h(theme::ROW_HEIGHT_COMPACT)
+                        .px(theme::ROW_PAD_X)
+                        .center_y()
+                        .gap(12.0)
+                        .child(
+                            text(item.label.clone())
+                                .font(theme::font_body())
+                                .color(theme::text())
+                                .grow(1.0)
+                                .min_w(0.0),
+                        )
+                        .child(ui_switch(
+                            format!("lang-switch-{}", item.code),
+                            item.label,
+                            item.on,
+                            hair,
+                            move |st: &mut AppState| {
+                                let on =
+                                    st.service.settings.languages.iter().any(|l| l == &code_cb);
+                                let _ = st.service.set_language(&code_cb, !on);
+                            },
+                        )),
+                );
             }
         }
 
-        let available_packs: Vec<_> = s.service.packs.iter().filter(|p| !p.installed).collect();
-        if !available_packs.is_empty() {
+        // Installed packs management rows with inline confirm-in-place delete
+        for ip in inst_packs {
+            let confirm_key = format!("pack-{}", ip.file);
+            let confirming = s.confirm_delete_key.as_deref() == Some(confirm_key.as_str());
+            let confirm_arm = confirm_key.clone();
+            let file_rm = ip.file.clone();
+            tiny_rows.push(
+                row()
+                    .key(format!("inst-pack-{}", ip.id))
+                    .w_full()
+                    .min_h(theme::ROW_HEIGHT_COMPACT)
+                    .pl(theme::ROW_PAD_X)
+                    .pr(10.0)
+                    .gap(12.0)
+                    .center_y()
+                    .child(
+                        text(ip.label)
+                            .font(theme::font_small())
+                            .color(theme::text_muted())
+                            .grow(1.0)
+                            .min_w(0.0),
+                    )
+                    .child(
+                        text(ip.value)
+                            .font(theme::font_small())
+                            .color(theme::text_faint()),
+                    )
+                    .child(ui_confirm_icon_button(
+                        format!("rm-pack-{}", ip.id),
+                        t("confirmDelete"),
+                        confirming,
+                        scale,
+                        move |st: &mut AppState, tx: &mut Tx| {
+                            st.arm_confirm_delete(confirm_arm.clone(), tx);
+                        },
+                        move |st: &mut AppState, _tx: &mut Tx| {
+                            st.confirm_delete_key = None;
+                            st.confirm_delete_deadline = None;
+                            st.service.remove_pack(&file_rm);
+                        },
+                    )),
+            );
+        }
+
+        // Downloadable packs section with filter & resumable UiDownload capsules
+        if !avail_packs.is_empty() {
             let filter_q = s.tinyasr_lang_filter.text.trim().to_lowercase();
             let filter = ui_search(
                 "tinyasr-lang-filter",
@@ -229,53 +298,100 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
                     .gap(12.0)
                     .center_y()
                     .child(
-                        text(t("download"))
-                            .font(theme::font_small_medium())
-                            .color(theme::text_faint())
-                            .grow(1.0)
-                            .min_w(0.0),
+                        text(t(if any_pack_downloading {
+                            "oneDownloadAtATime"
+                        } else {
+                            "download"
+                        }))
+                        .font(theme::font_small_medium())
+                        .color(theme::text_faint())
+                        .grow(1.0)
+                        .min_w(0.0),
                     )
                     .child(filter),
             );
-            for pack in available_packs {
-                let code_lbl = pack
-                    .languages
-                    .iter()
-                    .map(|l| l.code.to_uppercase())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                if !filter_q.is_empty() && !code_lbl.to_lowercase().contains(&filter_q) {
+            for pack in avail_packs {
+                if !filter_q.is_empty() && !pack.label.to_lowercase().contains(&filter_q) {
                     continue;
                 }
-                let mb = pack.bytes as f64 / (1024.0 * 1024.0);
+                let dl_state = if pack.downloading {
+                    "downloading"
+                } else if pack.partial {
+                    "paused"
+                } else {
+                    "idle"
+                };
+                let mut left_col = col().grow(1.0).min_w(0.0).gap(1.0).child(
+                    text(pack.label.clone())
+                        .font(theme::font_body())
+                        .color(theme::text()),
+                );
+                if pack.downloading || pack.partial {
+                    let status_line = logic::download_status_text(
+                        pack.downloaded,
+                        pack.bytes,
+                        pack.rate,
+                        !pack.downloading,
+                        &t,
+                        &fmt_mb,
+                    );
+                    left_col = left_col.child(
+                        text(status_line)
+                            .font(theme::font_small())
+                            .color(theme::text_muted()),
+                    );
+                }
+
+                let file_dl = pack.file.clone();
+                let code_dl = pack.code.clone();
+                let file_res = pack.file.clone();
+                let code_res = pack.code.clone();
+                let file_can = pack.file.clone();
+
+                let mut right_row = row().gap(10.0).center_y();
+                if dl_state == "idle" {
+                    right_row = right_row.child(
+                        text(pack.value)
+                            .font(theme::font_small())
+                            .color(theme::text_muted()),
+                    );
+                }
+                right_row = right_row.child(ui_download_capsule(
+                    format!("dl-{}", pack.id),
+                    dl_state,
+                    if pack.progress >= 0.0 {
+                        pack.progress
+                    } else {
+                        0.0
+                    },
+                    t("downloadButton"),
+                    t("pausedLabel"),
+                    !(dl_state == "idle" && any_pack_downloading),
+                    !any_pack_downloading,
+                    scale,
+                    move |st: &mut AppState| {
+                        st.service.start_download(&file_dl, &code_dl);
+                    },
+                    |st: &mut AppState| st.service.pause_download(),
+                    move |st: &mut AppState| {
+                        st.service.resume_download(&file_res, Some(&code_res));
+                    },
+                    move |st: &mut AppState| {
+                        st.service.cancel_download(&file_can);
+                    },
+                ));
+
                 tiny_rows.push(
                     row()
                         .key(format!("avail-pack-{}", pack.id))
                         .w_full()
                         .min_h(theme::ROW_HEIGHT_COMPACT)
                         .px(theme::ROW_PAD_X)
+                        .py(6.0)
                         .gap(12.0)
                         .center_y()
-                        .child(
-                            text(code_lbl)
-                                .font(theme::font_body())
-                                .color(theme::text())
-                                .grow(1.0)
-                                .min_w(0.0),
-                        )
-                        .child(
-                            text(format!("{mb:.0} MB"))
-                                .font(theme::font_small())
-                                .color(theme::text_muted()),
-                        )
-                        .child(ui_button(
-                            format!("dl-{}", pack.id),
-                            t("downloadButton"),
-                            ButtonVariant::Soft,
-                            true,
-                            scale,
-                            |_st: &mut AppState| {},
-                        )),
+                        .child(left_col)
+                        .child(right_row),
                 );
             }
         }
@@ -297,6 +413,7 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
         .child(el().h(16.0))
         .child(tiny_card);
 
+    // 2. Custom models ("Outros Modelos") with inline confirm-in-place delete
     if !s.service.models.is_empty() {
         let model_rows: Vec<El> = s
             .service
@@ -305,27 +422,42 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
             .map(|m| {
                 let picked = m.id == active_id;
                 let id_use = m.id.clone();
+                let id_rm = m.id.clone();
+                let confirm_key = format!("model-{}", m.id);
+                let confirming = s.confirm_delete_key.as_deref() == Some(confirm_key.as_str());
+                let confirm_arm = confirm_key.clone();
                 let loc = t(if m.local { "here" } else { "internet" });
-                ui_setting(
-                    &format!("model-{}", m.id),
-                    &m.name,
-                    Some(&loc),
-                    if picked {
-                        in_use_label(t("inUse"), scale)
-                    } else {
-                        ui_button(
-                            format!("use-{}", m.id),
-                            t("use"),
-                            ButtonVariant::Soft,
-                            true,
-                            scale,
-                            move |st: &mut AppState| {
-                                let id = id_use.clone();
-                                let _ = st.service.update_settings(|cfg| cfg.model = id.clone());
-                            },
-                        )
+                let mut actions = row().gap(6.0).center_y();
+                if picked {
+                    actions = actions.child(in_use_label(t("inUse"), scale));
+                } else {
+                    actions = actions.child(ui_button(
+                        format!("use-{}", m.id),
+                        t("use"),
+                        ButtonVariant::Soft,
+                        true,
+                        scale,
+                        move |st: &mut AppState| {
+                            let id = id_use.clone();
+                            let _ = st.service.update_settings(|cfg| cfg.model = id.clone());
+                        },
+                    ));
+                }
+                actions = actions.child(ui_confirm_icon_button(
+                    format!("rm-model-{}", m.id),
+                    t("confirmDelete"),
+                    confirming,
+                    scale,
+                    move |st: &mut AppState, tx: &mut Tx| {
+                        st.arm_confirm_delete(confirm_arm.clone(), tx);
                     },
-                )
+                    move |st: &mut AppState, _tx: &mut Tx| {
+                        st.confirm_delete_key = None;
+                        st.confirm_delete_deadline = None;
+                        st.service.remove_model(&id_rm);
+                    },
+                ));
+                ui_setting(&format!("model-{}", m.id), &m.name, Some(&loc), actions)
             })
             .collect();
         content = content
@@ -335,17 +467,64 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
             .child(ui_card(model_rows, hair));
     }
 
+    // 3. Discovered models on this computer ("Encontrados neste Computador")
+    if !s.service.found_models.is_empty() {
+        let found_rows: Vec<El> = s
+            .service
+            .found_models
+            .iter()
+            .enumerate()
+            .map(|(idx, fm)| {
+                let title = logic::format_found_model_name(&fm.name, &t);
+                let detail = logic::format_found_model_detail(&fm.detail, &t);
+                let recipe = fm.recipe.clone();
+                ui_setting(
+                    &format!("found-model-{idx}"),
+                    &title,
+                    if detail.is_empty() {
+                        None
+                    } else {
+                        Some(&detail)
+                    },
+                    ui_button_with_icon(
+                        format!("add-found-{idx}"),
+                        t("form.save"),
+                        Some(IconName::Plus),
+                        ButtonVariant::Soft,
+                        !s.service.adding_model,
+                        scale,
+                        move |st: &mut AppState| {
+                            let _ = st.service.start_add_model_recipe(recipe.clone());
+                        },
+                    ),
+                )
+            })
+            .collect();
+        content = content
+            .child(el().h(26.0))
+            .child(controls::section_subheading(&t("foundHere")))
+            .child(el().h(12.0))
+            .child(ui_card(found_rows, hair).key("found-models-section"));
+    }
+
+    // 4. "Plugar um Modelo" form + resumable download bar
     let target_text = s.model_target_input.text.trim();
     let target_kind = logic::classify_model_target(target_text);
     let hf_page = target_kind == "hf-page";
     let is_server = target_kind == "server";
-    let can_add = !target_text.is_empty() && !hf_page;
+    let model_dl_active =
+        (s.service.adding_model && s.service.model_progress >= 0.0) || s.service.model_paused;
+    let can_add = !target_text.is_empty() && !hf_page && !s.service.adding_model;
 
     let plug_field = ui_action_field(
         "model-target-input",
         &s.model_target_input,
         t("form.run"),
-        t("form.save"),
+        if model_dl_active {
+            String::new()
+        } else {
+            t("form.save")
+        },
         can_add,
         k,
         scale,
@@ -354,19 +533,9 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
             st.copied_agent_prompt = false;
             &mut st.model_target_input
         },
+        submit_model_recipe,
         |st: &mut AppState| {
-            let recipe = logic::build_model_recipe(
-                st.model_name_input.text.trim(),
-                &st.model_target_input.text,
-                &st.model_field_input.text,
-                &st.model_key_input.text,
-            );
-            if st.service.add_model_recipe(recipe).is_ok() {
-                st.model_target_input.clear();
-                st.model_name_input.clear();
-                st.model_field_input.clear();
-                st.model_key_input.clear();
-            }
+            st.model_target_input.clear();
         },
     );
 
@@ -396,24 +565,36 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
         t("form.copyAgentPrompt")
     };
 
-    let copy_btn = ui_button_with_icon(
+    let copy_btn = controls::ui_button_spot(
         "copy-agent-prompt",
         copy_label,
-        Some(IconName::Copy),
+        Some(if s.copied_agent_prompt {
+            IconName::Check
+        } else {
+            IconName::Copy
+        }),
         if hf_page {
             ButtonVariant::Main
         } else {
             ButtonVariant::Soft
         },
         true,
+        s.spotlight
+            .as_ref()
+            .filter(|(k, _, _)| k == "copy-agent-prompt")
+            .map(|(_, x, y)| (*x, *y)),
         scale,
-        |st: &mut AppState| {
+        |st: &mut AppState, pos| {
+            st.spotlight = pos.map(|(x, y)| ("copy-agent-prompt".into(), x, y));
+        },
+        |st: &mut AppState, tx: &mut Tx| {
             let t_fn = |key: &str| st.tr.t(key);
             let prompt = logic::build_agent_model_prompt(
                 &st.model_target_input.text,
                 &st.service.engine_path.to_string_lossy(),
                 &t_fn,
             );
+            tx.copy(prompt.clone());
             crate::platform::desktop::copy_to_clipboard(&prompt);
             st.copied_agent_prompt = true;
         },
@@ -455,6 +636,7 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
             k,
             hair,
             |st: &mut AppState| &mut st.model_name_input,
+            submit_model_recipe,
         ));
     }
     if is_server {
@@ -467,6 +649,7 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
                 k,
                 hair,
                 |st: &mut AppState| &mut st.model_field_input,
+                submit_model_recipe,
             ))
             .child(el().h(10.0))
             .child(plain_capsule_field(
@@ -476,7 +659,40 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
                 k,
                 hair,
                 |st: &mut AppState| &mut st.model_key_input,
+                submit_model_recipe,
             ));
+    }
+
+    if model_dl_active {
+        let status_line = logic::download_status_text(
+            s.service.model_download_bytes,
+            s.service.model_download_total,
+            s.service.model_download_rate,
+            s.service.model_paused,
+            &t,
+            &fmt_mb,
+        );
+        let prog = if s.service.model_progress >= 0.0 {
+            s.service.model_progress
+        } else if s.service.model_download_total > 0 {
+            s.service.model_download_bytes as f64 / s.service.model_download_total as f64
+        } else {
+            0.0
+        };
+        content = content.child(el().h(10.0)).child(ui_download_bar(
+            "model-download-progress",
+            status_line,
+            prog,
+            s.service.model_paused,
+            !s.service.adding_model,
+            t("pause"),
+            t("resume"),
+            t("cancel"),
+            scale,
+            |st: &mut AppState| st.service.pause_model_download(),
+            |st: &mut AppState| st.service.resume_model_download(),
+            |st: &mut AppState| st.service.cancel_model_download(),
+        ));
     }
 
     content = content
