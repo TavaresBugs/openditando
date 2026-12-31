@@ -90,17 +90,31 @@ pub fn radial_light_slot(active: Option<(f32, f32)>, radius: f32, scale: f32) ->
 }
 
 /// Real Liquid Glass background layer (`UiGlass.qml` -> `GlassCompositor` `Fx::lens`).
-/// Matches Qt `accentRim` (`0.06`) without stacking a thick white double border.
+/// Adds `continuous_corners()` (squircle curvature) and a soft top-edge sheen matching Qt.
 pub fn ui_glass_backdrop(mark: u32, radius: f32, hair: f32) -> El {
     el().absolute(0.0, 0.0)
         .w_full()
         .h_full()
         .radius(radius)
+        .continuous_corners()
         .effect(mark)
         .effect_backdrop(true)
         .effect_fallback(theme::float_tint().alpha(0.92))
         .effect_fallback_border(hair, theme::rim_subtle())
-        .border(hair, Color::WHITE.alpha(0.06))
+        .border(hair, Color::WHITE.alpha(0.065))
+        .child(
+            el().absolute(0.0, 0.0)
+                .w_full()
+                .h(hair)
+                .px(radius * 0.65)
+                .a11y_hidden()
+                .child(
+                    el().w_full()
+                        .h(hair)
+                        .fill(Color::WHITE.alpha(0.11))
+                        .a11y_hidden(),
+                ),
+        )
         .a11y_hidden()
 }
 
@@ -1205,9 +1219,11 @@ pub fn ui_search<S: 'static>(
     let show_chip = has_text || !shortcut_hint.is_empty();
     let trail = if show_chip {
         let mut chip = el()
+            .key("search-trail")
             .size(24.0, 24.0)
             .radius(12.0)
             .fill(theme::chip_bg())
+            .reflow_motion(theme::spring_ui())
             .center();
         if has_text {
             chip = chip
@@ -1230,8 +1246,8 @@ pub fn ui_search<S: 'static>(
         None
     };
 
-    // `.clip_rounded` ensures the trailing `/` chip never leaks outside the right capsule
-    // edge during the 200 -> 310 spring expansion.
+    // Pin trailing chip relative to `bar`'s animated width using `reflow_motion` so `/` stays
+    // cleanly at 6px from the right border throughout the 200 -> 310 spring expansion.
     let mut bar = row()
         .key(key_str)
         .size(w, theme::FIELD_HEIGHT)
@@ -1258,7 +1274,8 @@ pub fn ui_search<S: 'static>(
         .on_focus_within_change(on_focus)
         .center_y()
         .child(
-            el().size(15.0, 15.0)
+            el().key("search-icon")
+                .size(15.0, 15.0)
                 .center()
                 .rotate(if focused { -0.1396 } else { 0.0 })
                 .scale(if focused { 1.08 } else { 1.0 })
@@ -1275,7 +1292,13 @@ pub fn ui_search<S: 'static>(
                     scale,
                 )),
         )
-        .child(el().grow(1.0).min_w(0.0).child(input));
+        .child(
+            el().key("search-input-wrap")
+                .grow(1.0)
+                .min_w(0.0)
+                .reflow_motion(theme::spring_ui())
+                .child(input),
+        );
 
     if let Some(t) = trail {
         bar = bar.child(t);
