@@ -152,6 +152,7 @@ fn main() {
         setup: Some(app::setup),
         poll: Some(app::poll),
         on_key: Some(app::on_unhandled_key),
+        min_size: Some((760.0, 520.0)),
         ..AppSpec::new("OpenDitando", (940.0, 680.0), AppState::default, view)
     })
     .compositor(GlassCompositor::default());

@@ -8,14 +8,14 @@ use crate::app::AppState;
 use crate::logic;
 use crate::theme;
 use crate::ui::controls::{
-    self, ButtonVariant, ui_button, ui_confirm_dialog, ui_section_card, ui_segmented_elastic,
+    self, ButtonVariant, ui_confirm_dialog, ui_section_card, ui_segmented_elastic,
     ui_select_trigger, ui_setting, ui_shortcut_control_with_feedback, ui_switch,
 };
 use crate::ui::icons::IconName;
 
 const RETENTION_KEYS: [&str; 5] = ["forever", "1y", "3m", "1m", "1w"];
 
-pub fn view(s: &AppState, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
+pub fn view(s: &AppState, win_w: f32, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
     let t = |key: &str| s.tr.t(key);
 
     let on_switch = ui_switch(
@@ -96,6 +96,7 @@ pub fn view(s: &AppState, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
         s.shortcut_feedback_error,
         scale,
         |st: &mut AppState, tx: &mut Tx| {
+            tx.instant();
             let next = !st.recording_shortcut;
             st.recording_shortcut = next;
             st.shortcut_anchor_key = "shortcut-control".into();
@@ -136,13 +137,14 @@ pub fn view(s: &AppState, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
     );
 
     let can_clear = !s.service.history.is_empty();
-    let clear_btn = ui_button(
+    let clear_btn = controls::ui_button_tx(
         "clear-history-button",
         t("clearHistory"),
         ButtonVariant::Soft,
         can_clear,
         scale,
-        |st: &mut AppState| {
+        |st: &mut AppState, tx: &mut Tx| {
+            tx.instant();
             st.confirm_clear_history = true;
         },
     );
@@ -210,8 +212,19 @@ pub fn view(s: &AppState, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
             "confirm-clear",
             t("cancel"),
             t("clearHistory"),
+            s.window_width.min(win_w),
+            s.confirm_dialog_size,
             scale,
             hair,
+            |st: &mut AppState, rect: [f32; 4]| {
+                if rect[2] > 10.0
+                    && rect[3] > 10.0
+                    && ((st.confirm_dialog_size.0 - rect[2]).abs() > 0.5
+                        || (st.confirm_dialog_size.1 - rect[3]).abs() > 0.5)
+                {
+                    st.confirm_dialog_size = (rect[2], rect[3]);
+                }
+            },
             |st: &mut AppState| st.confirm_clear_history = false,
             |st: &mut AppState| {
                 let _ = st.service.clear_history();
@@ -235,8 +248,19 @@ pub fn view(s: &AppState, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
             "confirm-retention",
             t("cancel"),
             t("retentionConfirmAction"),
+            s.window_width.min(win_w),
+            s.confirm_dialog_size,
             scale,
             hair,
+            |st: &mut AppState, rect: [f32; 4]| {
+                if rect[2] > 10.0
+                    && rect[3] > 10.0
+                    && ((st.confirm_dialog_size.0 - rect[2]).abs() > 0.5
+                        || (st.confirm_dialog_size.1 - rect[3]).abs() > 0.5)
+                {
+                    st.confirm_dialog_size = (rect[2], rect[3]);
+                }
+            },
             |st: &mut AppState| st.pending_retention = None,
             move |st: &mut AppState| {
                 let _ = st.service.apply_retention(&target_clone, st.now_ms);
@@ -250,11 +274,13 @@ pub fn view(s: &AppState, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
         t("name"),
         logic::arg_fmt(&t("versionLabel"), &["0.1.0"])
     );
+    let pad_x = AppState::pad_x_for(win_w);
+    let pad_y = AppState::pad_y_for(win_w);
 
     let body = col()
         .w_full()
-        .px(32.0)
-        .py(28.0)
+        .px(pad_x)
+        .py(pad_y)
         .child(controls::section_heading(&t("settings")))
         .child(el().h(20.0))
         .child(ui_section_card(

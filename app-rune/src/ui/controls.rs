@@ -372,22 +372,32 @@ pub fn ui_section_card(title: &str, rows: Vec<El>, hair: f32) -> El {
 }
 
 /// `UiSetting.qml` — measured 58px row height in Qt (`105 -> 163 -> 221 -> 279`).
+/// Matches `UiSetting.qml:10, 29-39`: `title` elides only when `hint` is empty; when `hint`
+/// is present, both `title` and `hint` wrap cleanly instead of truncating on narrow windows.
 pub fn ui_setting(key: &str, title: &str, hint: Option<&str>, control: El) -> El {
-    let mut left = col().gap(1.0).grow(1.0).min_w(0.0).child(
+    let has_hint = hint.is_some_and(|h| !h.is_empty());
+    let title_el = if has_hint {
+        text(title)
+            .font(theme::font_body_medium())
+            .color(theme::text())
+            .w_full()
+            .wrap()
+    } else {
         text(title)
             .font(theme::font_body_medium())
             .color(theme::text())
             .max_lines(1)
-            .ellipsis("…"),
-    );
+            .ellipsis("…")
+    };
+    let mut left = col().gap(1.0).grow(1.0).min_w(0.0).child(title_el);
     if let Some(h) = hint {
         if !h.is_empty() {
             left = left.child(
                 text(h)
                     .font(theme::font_small())
                     .color(theme::text_muted())
-                    .max_lines(1)
-                    .ellipsis("…"),
+                    .w_full()
+                    .wrap(),
             );
         }
     }
@@ -473,8 +483,8 @@ pub fn ui_segmented_elastic<S: 'static>(
             drop_w,
             seg_h,
             theme::RADIUS_SEGMENT,
-            0.25,
-            0.06,
+            0.10,
+            0.028,
             scale,
         ))
         .a11y_hidden();
@@ -573,16 +583,16 @@ pub fn ui_button_with_icon<S: 'static>(
             theme::l2(),
             theme::text(),
             theme::HEX_TEXT,
-            0.14,
-            0.06,
+            0.055,
+            0.022,
             theme::font_body_medium(),
         ),
         ButtonVariant::Main => (
             theme::main_top(),
             theme::main_text(),
             theme::HEX_MAIN_TEXT,
-            0.22,
-            0.07,
+            0.10,
+            0.032,
             theme::font_body_semibold(),
         ),
         ButtonVariant::Danger => (
@@ -605,6 +615,19 @@ pub fn ui_button_with_icon<S: 'static>(
     }
     content = content.child(text(label_str.clone()).font(font).color(fg).a11y_hidden());
 
+    // Exact offset capsule drop shadow matching `UiButton.qml:85` (`x: 0, y: 2`) — zero dark halo
+    // above the button (`.shadow(...)` blurred dark pixels upward into `y-1`).
+    let shadow_layer = el()
+        .absolute(0.0, 2.0)
+        .size(btn_w, theme::CONTROL_HEIGHT)
+        .radius(theme::RADIUS_CAPSULE)
+        .fill(if variant == ButtonVariant::Main {
+            theme::shadow_main()
+        } else {
+            theme::shadow_soft()
+        })
+        .a11y_hidden();
+
     let mut btn = el()
         .key(key_str)
         .role("button")
@@ -617,15 +640,6 @@ pub fn ui_button_with_icon<S: 'static>(
         } else {
             bg
         })
-        .shadow(
-            1.0,
-            2.0,
-            if variant == ButtonVariant::Main {
-                theme::shadow_main()
-            } else {
-                theme::shadow_soft()
-            },
-        )
         .center();
 
     if variant == ButtonVariant::Main {
@@ -665,7 +679,9 @@ pub fn ui_button_with_icon<S: 'static>(
     } else {
         btn = btn.opacity(0.45);
     }
-    btn
+    el().size(btn_w, theme::CONTROL_HEIGHT)
+        .child(shadow_layer)
+        .child(btn)
 }
 
 /// Variant of `ui_button_with_icon` supporting live radial spotlight and `&mut Tx` press callback.
@@ -688,16 +704,16 @@ pub fn ui_button_spot<S: 'static>(
             theme::l2(),
             theme::text(),
             theme::HEX_TEXT,
-            0.14,
-            0.06,
+            0.055,
+            0.022,
             theme::font_body_medium(),
         ),
         ButtonVariant::Main => (
             theme::main_top(),
             theme::main_text(),
             theme::HEX_MAIN_TEXT,
-            0.22,
-            0.07,
+            0.10,
+            0.032,
             theme::font_body_semibold(),
         ),
         ButtonVariant::Danger => (
@@ -725,6 +741,18 @@ pub fn ui_button_spot<S: 'static>(
             .a11y_hidden(),
     );
 
+    let shadow_layer = el()
+        .key("btn-shadow")
+        .absolute(0.0, 2.0)
+        .size(btn_w, theme::CONTROL_HEIGHT)
+        .radius(theme::RADIUS_CAPSULE)
+        .fill(if variant == ButtonVariant::Main {
+            theme::shadow_main()
+        } else {
+            theme::shadow_soft()
+        })
+        .a11y_hidden();
+
     let mut btn = el()
         .key(key_str)
         .role("button")
@@ -737,15 +765,6 @@ pub fn ui_button_spot<S: 'static>(
         } else {
             bg
         })
-        .shadow(
-            1.0,
-            2.0,
-            if variant == ButtonVariant::Main {
-                theme::shadow_main()
-            } else {
-                theme::shadow_soft()
-            },
-        )
         .center();
 
     if variant == ButtonVariant::Main {
@@ -807,7 +826,9 @@ pub fn ui_button_spot<S: 'static>(
     } else {
         btn = btn.opacity(0.45);
     }
-    btn.child(content)
+    el().size(btn_w, theme::CONTROL_HEIGHT)
+        .child(shadow_layer)
+        .child(btn.child(content))
 }
 
 pub fn ui_button<S: 'static>(
@@ -1254,7 +1275,15 @@ pub fn ui_select_trigger<S: 'static>(
                 )),
         );
 
-    el().key(key.into())
+    let trig_shadow = el()
+        .absolute(0.0, 2.0)
+        .size(theme::SELECT_WIDTH, theme::CONTROL_HEIGHT)
+        .radius(theme::RADIUS_CAPSULE)
+        .fill(theme::shadow_soft())
+        .a11y_hidden();
+
+    let trig = el()
+        .key(key.into())
         .role("combobox")
         .label(text_str)
         .focusable(true)
@@ -1262,7 +1291,6 @@ pub fn ui_select_trigger<S: 'static>(
         .radius(theme::RADIUS_CAPSULE)
         .fill(if open { theme::l3() } else { theme::l2() })
         .hover_fill(theme::l3())
-        .shadow(1.0, 2.0, theme::shadow_soft())
         .press_scale(0.955)
         .press_motion(theme::curve_press_down(), theme::spring_press_up())
         .on_press(on_toggle)
@@ -1271,10 +1299,14 @@ pub fn ui_select_trigger<S: 'static>(
             theme::SELECT_WIDTH,
             theme::CONTROL_HEIGHT,
             theme::RADIUS_CAPSULE,
-            0.14,
-            0.06,
+            0.055,
+            0.022,
             scale,
-        ))
+        ));
+
+    el().size(theme::SELECT_WIDTH, theme::CONTROL_HEIGHT)
+        .child(trig_shadow)
+        .child(trig)
 }
 
 /// Anchored floating Liquid Glass popup menu matching `UiSelect.qml`.
@@ -1592,6 +1624,7 @@ pub fn ui_keycaps(keys: &[String], large: bool) -> El {
 
 /// `ShortcutControl.qml` — soft `UiButton` containing `KeyCaps` + 14px `edit` pencil SVG icon
 /// + optional transient feedback label (`Atalho salvo` / `Não foi possível aplicar`).
+/// Keeps showing the current `KeyCaps` while `recording == true` (matching `ShortcutControl.qml:120-137`).
 pub fn ui_shortcut_control_with_feedback<S: 'static>(
     key: impl Into<String>,
     labels: &[String],
@@ -1602,18 +1635,19 @@ pub fn ui_shortcut_control_with_feedback<S: 'static>(
     on_press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let mut inner = row().gap(8.0).center_y();
-    let est_w = if recording {
+    let est_w = if labels.is_empty() {
+        let empty = "Sem Atalho";
         inner = inner.child(
-            text("Pressione as teclas…")
+            text(empty)
                 .font(theme::font_small_medium())
-                .color(theme::text()),
+                .color(theme::text_muted()),
         );
-        164.0
+        (inter_text_width(empty, 12.0, false) + 8.0 + 14.0 + 24.0).ceil()
     } else {
         inner = inner.child(ui_keycaps(labels, false));
         let caps_w: f32 = labels
             .iter()
-            .map(|l| inter_text_width(l, 12.0, false) + 14.0)
+            .map(|l| inter_text_width(l, 12.0, false) + 22.0)
             .sum::<f32>()
             + (labels.len().saturating_sub(1) as f32 * 4.0);
         (caps_w + 8.0 + 14.0 + 24.0).max(96.0).ceil()
@@ -1629,29 +1663,39 @@ pub fn ui_shortcut_control_with_feedback<S: 'static>(
         scale,
     ));
 
-    let btn = el()
-        .key(key.into())
-        .role("button")
-        .label("Editar atalho")
-        .focusable(true)
+    let sc_shadow = el()
+        .absolute(0.0, 2.0)
         .size(est_w, theme::CONTROL_HEIGHT)
         .radius(theme::RADIUS_CAPSULE)
-        .fill(if recording { theme::l3() } else { theme::l2() })
-        .hover_fill(theme::l3())
-        .shadow(1.0, 2.0, theme::shadow_soft())
-        .press_scale(0.955)
-        .press_motion(theme::curve_press_down(), theme::spring_press_up())
-        .center()
-        .on_press(on_press)
-        .child(inner)
-        .child(capsule_rim(
-            est_w,
-            theme::CONTROL_HEIGHT,
-            theme::RADIUS_CAPSULE,
-            0.14,
-            0.06,
-            scale,
-        ));
+        .fill(theme::shadow_soft())
+        .a11y_hidden();
+
+    let btn = el()
+        .size(est_w, theme::CONTROL_HEIGHT)
+        .child(sc_shadow)
+        .child(
+            el().key(key.into())
+                .role("button")
+                .label("Editar atalho")
+                .focusable(true)
+                .size(est_w, theme::CONTROL_HEIGHT)
+                .radius(theme::RADIUS_CAPSULE)
+                .fill(if recording { theme::l3() } else { theme::l2() })
+                .hover_fill(theme::l3())
+                .press_scale(0.955)
+                .press_motion(theme::curve_press_down(), theme::spring_press_up())
+                .center()
+                .on_press(on_press)
+                .child(inner)
+                .child(capsule_rim(
+                    est_w,
+                    theme::CONTROL_HEIGHT,
+                    theme::RADIUS_CAPSULE,
+                    0.055,
+                    0.022,
+                    scale,
+                )),
+        );
 
     if feedback.is_empty() {
         btn
@@ -1686,15 +1730,15 @@ pub fn ui_button_tx<S: 'static>(
         ButtonVariant::Soft => (
             theme::l2(),
             theme::text(),
-            0.14,
-            0.06,
+            0.055,
+            0.022,
             theme::font_body_medium(),
         ),
         ButtonVariant::Main => (
             theme::main_top(),
             theme::main_text(),
-            0.22,
-            0.07,
+            0.10,
+            0.032,
             theme::font_body_semibold(),
         ),
         ButtonVariant::Danger => (
@@ -1708,6 +1752,17 @@ pub fn ui_button_tx<S: 'static>(
     let est_text_w = inter_text_width(&label_str, 13.0, variant == ButtonVariant::Main);
     let btn_w = (est_text_w + 30.0).ceil();
 
+    let shadow_layer = el()
+        .absolute(0.0, 2.0)
+        .size(btn_w, theme::CONTROL_HEIGHT)
+        .radius(theme::RADIUS_CAPSULE)
+        .fill(if variant == ButtonVariant::Main {
+            theme::shadow_main()
+        } else {
+            theme::shadow_soft()
+        })
+        .a11y_hidden();
+
     let mut btn = el()
         .key(key.into())
         .role("button")
@@ -1720,15 +1775,6 @@ pub fn ui_button_tx<S: 'static>(
         } else {
             bg
         })
-        .shadow(
-            1.0,
-            2.0,
-            if variant == ButtonVariant::Main {
-                theme::shadow_main()
-            } else {
-                theme::shadow_soft()
-            },
-        )
         .center();
 
     if variant == ButtonVariant::Main {
@@ -1768,10 +1814,13 @@ pub fn ui_button_tx<S: 'static>(
     } else {
         btn = btn.opacity(0.45);
     }
-    btn
+    el().size(btn_w, theme::CONTROL_HEIGHT)
+        .child(shadow_layer)
+        .child(btn)
 }
 
-/// Anchored floating Liquid Glass shortcut recorder popover matching `ShortcutControl.qml`.
+/// Anchored floating Liquid Glass shortcut recorder popover matching `ShortcutControl.qml`
+/// and `liquidglass.onemorethink.dev/docs` (optical Fresnel rim, dark outer hairline, squircle).
 #[allow(clippy::too_many_arguments)]
 pub fn ui_shortcut_popover<S: 'static>(
     trigger_key: &str,
@@ -1783,22 +1832,36 @@ pub fn ui_shortcut_popover<S: 'static>(
     can_save: bool,
     cancel_label: String,
     save_label: String,
+    measured_size: (f32, f32),
     scale: f32,
     hair: f32,
+    on_layout: impl Fn(&mut S, [f32; 4]) + 'static,
     on_backdrop: impl Fn(&mut S, &mut Tx) + 'static,
     on_cancel: impl Fn(&mut S, &mut Tx) + 'static,
     on_save: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let pop_w = 280.0;
+    let cancel_w = (inter_text_width(&cancel_label, 13.0, false) + 30.0).ceil();
+    let save_w = (inter_text_width(&save_label, 13.0, true) + 30.0).ceil();
+    let pop_w = 280.0_f32.max(cancel_w + 8.0 + save_w + 36.0);
+    let est_h = if status_message.is_some() {
+        162.0
+    } else {
+        136.0
+    };
+    let rim_h = if (measured_size.0 - pop_w).abs() < 2.0 && measured_size.1 > 80.0 {
+        measured_size.1
+    } else {
+        est_h
+    };
     let well_border = if status_is_error && !captured_labels.is_empty() {
         theme::danger_border()
     } else {
-        Color::TRANSPARENT
+        theme::well_border()
     };
     let well_content = if captured_labels.is_empty() {
         text(waiting_label)
             .font(theme::font_body())
-            .color(theme::text_faint())
+            .color(theme::text_muted())
     } else {
         ui_keycaps(captured_labels, true)
     };
@@ -1834,7 +1897,8 @@ pub fn ui_shortcut_popover<S: 'static>(
                     theme::text_muted()
                 })
                 .w_full()
-                .wrap(),
+                .wrap()
+                .align(Align::Center),
         );
     }
 
@@ -1868,12 +1932,14 @@ pub fn ui_shortcut_popover<S: 'static>(
         .shadow(10.0, 22.0, theme::shadow_main())
         .anchored(trigger_key, Side::Bottom, Align::End, 8.0)
         .anchored_margin(18.0)
+        .on_layout(on_layout)
         .child(ui_glass_backdrop(
             compositor::FX_LENS_FROST,
             theme::RADIUS_POPUP,
             hair,
         ))
-        .child(content);
+        .child(content)
+        .child(liquid_glass_rim(pop_w, rim_h, theme::RADIUS_POPUP, scale));
 
     el().absolute(0.0, 0.0)
         .w_full()
@@ -1882,7 +1948,7 @@ pub fn ui_shortcut_popover<S: 'static>(
         .child(popover)
 }
 
-/// Reusable floating Liquid Glass confirmation modal (`UiConfirm.qml`).
+/// Reusable floating Liquid Glass confirmation modal (`UiConfirm.qml`) with optical 3D rim.
 #[allow(clippy::too_many_arguments)]
 pub fn ui_confirm_dialog<S: 'static>(
     key: impl Into<String>,
@@ -1892,15 +1958,26 @@ pub fn ui_confirm_dialog<S: 'static>(
     confirm_key: &'static str,
     cancel_label: String,
     confirm_label: String,
+    window_width: f32,
+    measured_size: (f32, f32),
     scale: f32,
     hair: f32,
+    on_layout: impl Fn(&mut S, [f32; 4]) + 'static,
     on_cancel: impl Fn(&mut S) + 'static,
     on_confirm: impl Fn(&mut S) + 'static,
 ) -> El {
+    let dialog_w = (window_width - 48.0).clamp(260.0, 360.0);
+    let rim_h = if (measured_size.0 - dialog_w).abs() < 2.0 && measured_size.1 > 90.0 {
+        measured_size.1
+    } else {
+        164.0
+    };
     let dialog_box = el()
-        .w(360.0)
+        .key("confirm-dialog-box")
+        .w(dialog_w)
         .radius(theme::RADIUS_POPUP)
         .shadow(10.0, 24.0, theme::shadow_main())
+        .on_layout(on_layout)
         .child(ui_glass_backdrop(
             compositor::FX_LENS_FROST,
             theme::RADIUS_POPUP,
@@ -1908,8 +1985,8 @@ pub fn ui_confirm_dialog<S: 'static>(
         ))
         .child(
             col()
-                .w(360.0)
-                .padding(22.0)
+                .w(dialog_w)
+                .padding(20.0)
                 .gap(12.0)
                 .child(
                     text(title)
@@ -1920,7 +1997,7 @@ pub fn ui_confirm_dialog<S: 'static>(
                 )
                 .child(
                     text(body)
-                        .font(theme::font_small())
+                        .font(theme::font_body())
                         .color(theme::text_muted())
                         .w_full()
                         .wrap(),
@@ -1928,8 +2005,9 @@ pub fn ui_confirm_dialog<S: 'static>(
                 .child(
                     row()
                         .w_full()
+                        .pt(6.0)
                         .gap(8.0)
-                        .justify_end()
+                        .child(el().grow(1.0))
                         .child(ui_button(
                             cancel_key,
                             cancel_label,
@@ -1947,7 +2025,13 @@ pub fn ui_confirm_dialog<S: 'static>(
                             on_confirm,
                         )),
                 ),
-        );
+        )
+        .child(liquid_glass_rim(
+            dialog_w,
+            rim_h,
+            theme::RADIUS_POPUP,
+            scale,
+        ));
 
     el().key(key.into())
         .absolute(0.0, 0.0)

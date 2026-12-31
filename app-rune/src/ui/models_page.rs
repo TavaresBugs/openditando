@@ -91,7 +91,7 @@ fn submit_model_recipe(st: &mut AppState) {
     }
 }
 
-pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
+pub fn view(s: &AppState, win_w: f32, k: &Kit, scale: f32, hair: f32) -> El {
     let t = |key: &str| s.tr.t(key);
     let grp = s.tr.group_sep().to_owned();
     let dec = s.tr.decimal_sep().to_owned();
@@ -179,7 +179,9 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
                 el().w_full().px(theme::ROW_PAD_X).py(10.0).child(
                     text(t("tinyAsrLiveNote"))
                         .font(theme::font_small())
-                        .color(theme::text_muted()),
+                        .color(theme::text_muted())
+                        .w_full()
+                        .wrap(),
                 ),
             );
         }
@@ -189,7 +191,9 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
                 el().w_full().px(theme::ROW_PAD_X).py(11.0).child(
                     text(t("noLanguagesYet"))
                         .font(theme::font_small())
-                        .color(theme::text_muted()),
+                        .color(theme::text_muted())
+                        .w_full()
+                        .wrap(),
                 ),
             );
         } else {
@@ -272,13 +276,16 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
         // Downloadable packs section with filter & resumable UiDownload capsules
         if !avail_packs.is_empty() {
             let filter_q = s.tinyasr_lang_filter.text.trim().to_lowercase();
+            let cw = AppState::content_width_for(win_w);
+            let filter_rest = 188.0_f32.min((cw - 120.0).max(120.0));
+            let filter_exp = 240.0_f32.min((cw * 0.5).max(filter_rest));
             let filter = ui_search(
                 "tinyasr-lang-filter",
                 &s.tinyasr_lang_filter,
                 t("filterLanguages"),
                 s.tinyasr_filter_focused,
-                188.0,
-                240.0,
+                filter_rest,
+                filter_exp,
                 "",
                 k,
                 scale,
@@ -398,17 +405,21 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
     }
 
     let tiny_card = ui_card(tiny_rows, hair);
+    let pad_x = AppState::pad_x_for(win_w);
+    let pad_y = AppState::pad_y_for(win_w);
 
     let mut content = col()
         .w_full()
-        .px(32.0)
-        .py(28.0)
+        .px(pad_x)
+        .py(pad_y)
         .child(controls::section_heading(&t("nav.models")))
         .child(el().h(4.0))
         .child(
             text(t("modelsSubtitle"))
                 .font(theme::font_body())
-                .color(theme::text_muted()),
+                .color(theme::text_muted())
+                .w_full()
+                .wrap(),
         )
         .child(el().h(16.0))
         .child(tiny_card);
@@ -706,11 +717,15 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
                     theme::text()
                 } else {
                     theme::text_muted()
-                }),
+                })
+                .w_full()
+                .wrap(),
         )
         .child(el().h(10.0))
         .child(
             row()
+                .w_full()
+                .flex_wrap()
                 .gap(12.0)
                 .center_y()
                 .child(copy_btn)
@@ -721,7 +736,9 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
         content = content.child(el().h(10.0)).child(
             text(t("form.formatsDetail"))
                 .font(theme::font_small())
-                .color(theme::text_muted()),
+                .color(theme::text_muted())
+                .w_full()
+                .wrap(),
         );
     }
 

@@ -44,7 +44,7 @@ fn reset_form(st: &mut AppState) {
     st.word_error.clear();
 }
 
-pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
+pub fn view(s: &AppState, win_w: f32, k: &Kit, scale: f32, hair: f32) -> El {
     let t = |key: &str| s.tr.t(key);
     let can_save = !s.word_input.text.trim().is_empty();
     let is_editing = s.editing_word_index.is_some();
@@ -70,16 +70,21 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
         reset_form,
     );
 
+    let pad_x = AppState::pad_x_for(win_w);
+    let pad_y = AppState::pad_y_for(win_w);
+
     let mut content = col()
         .w_full()
-        .px(32.0)
-        .py(28.0)
+        .px(pad_x)
+        .py(pad_y)
         .child(controls::section_heading(&t("words")))
         .child(el().h(4.0))
         .child(
             text(t("wordsHint"))
                 .font(theme::font_body())
-                .color(theme::text_muted()),
+                .color(theme::text_muted())
+                .w_full()
+                .wrap(),
         )
         .child(el().h(14.0))
         .child(action_field);
@@ -88,7 +93,9 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
         content = content.child(el().h(6.0)).child(
             text(&s.word_error)
                 .font(theme::font_small())
-                .color(theme::danger_text()),
+                .color(theme::danger_text())
+                .w_full()
+                .wrap(),
         );
     }
 
@@ -145,7 +152,9 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
                 .child(
                     text(t("form.wordHint"))
                         .font(theme::font_small())
-                        .color(theme::text_faint()),
+                        .color(theme::text_faint())
+                        .w_full()
+                        .wrap(),
                 ),
         );
     }
@@ -191,6 +200,7 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
                     );
                 }
 
+                let is_hovered = s.hovered_word_idx == Some(idx);
                 row()
                     .key(format!("word-{idx}"))
                     .w_full()
@@ -201,6 +211,13 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
                     .hover_fill(theme::l1())
                     .center_y()
                     .gap(12.0)
+                    .on_hover_change(move |st: &mut AppState, inside: bool, _tx: &mut Tx| {
+                        if inside {
+                            st.hovered_word_idx = Some(idx);
+                        } else if st.hovered_word_idx == Some(idx) {
+                            st.hovered_word_idx = None;
+                        }
+                    })
                     .on_press(move |st: &mut AppState| {
                         st.editing_word_index = Some(idx);
                         st.editing_word_before = Some(word_clone.clone());
@@ -213,20 +230,25 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
                         row()
                             .gap(2.0)
                             .center_y()
-                            .child(ui_icon_button(
-                                format!("edit-word-{idx}"),
-                                t("form.change"),
-                                IconName::Edit,
-                                theme::HEX_TEXT_MUTED,
-                                scale,
-                                move |st: &mut AppState| {
-                                    st.editing_word_index = Some(idx);
-                                    st.editing_word_before = Some(word_edit.clone());
-                                    st.word_input = TextEdit::new(word_edit.clone());
-                                    st.heard_input = TextEdit::new(heard_edit.clone());
-                                    st.word_error.clear();
-                                },
-                            ))
+                            .child(
+                                el().key(format!("edit-word-slot-{idx}"))
+                                    .size(theme::ICON_BUTTON_SIZE, theme::ICON_BUTTON_SIZE)
+                                    .opacity(if is_hovered { 1.0 } else { 0.0 })
+                                    .child(ui_icon_button(
+                                        format!("edit-word-{idx}"),
+                                        t("form.change"),
+                                        IconName::Edit,
+                                        theme::HEX_TEXT_MUTED,
+                                        scale,
+                                        move |st: &mut AppState| {
+                                            st.editing_word_index = Some(idx);
+                                            st.editing_word_before = Some(word_edit.clone());
+                                            st.word_input = TextEdit::new(word_edit.clone());
+                                            st.heard_input = TextEdit::new(heard_edit.clone());
+                                            st.word_error.clear();
+                                        },
+                                    )),
+                            )
                             .child(ui_confirm_icon_button(
                                 format!("del-word-{idx}"),
                                 t("confirmDelete"),

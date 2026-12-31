@@ -70,11 +70,16 @@ pub struct AppState {
     pub single_instance: Option<SingleInstance>,
 
     // UI transient state
+    pub window_width: f32,
+    pub hovered_nav: Option<Page>,
+    pub hovered_word_idx: Option<usize>,
     pub search_query: TextEdit,
     pub search_focused: bool,
     pub heatmap_width: f32,
     pub hovered_heatmap_idx: Option<usize>,
     pub last_heatmap_idx: Option<usize>,
+    pub shortcut_popover_size: (f32, f32),
+    pub confirm_dialog_size: (f32, f32),
     pub expanded_history_key: Option<String>,
     pub word_input: TextEdit,
     pub heard_input: TextEdit,
@@ -152,11 +157,16 @@ impl AppState {
             is_demo,
             live_watcher: None,
             single_instance: None,
+            window_width: 940.0,
+            hovered_nav: None,
+            hovered_word_idx: None,
             search_query: TextEdit::default(),
             search_focused: false,
             heatmap_width: 680.0,
             hovered_heatmap_idx: None,
             last_heatmap_idx: None,
+            shortcut_popover_size: (280.0, 140.0),
+            confirm_dialog_size: (360.0, 160.0),
             expanded_history_key: None,
             word_input: TextEdit::default(),
             heard_input: TextEdit::default(),
@@ -461,6 +471,42 @@ impl AppState {
         s
     }
 
+    pub fn is_compact_for(win_w: f32) -> bool {
+        win_w <= theme::COMPACT_BREAKPOINT
+    }
+
+    pub fn sidebar_width_for(win_w: f32) -> f32 {
+        if Self::is_compact_for(win_w) {
+            theme::SIDEBAR_WIDTH_COMPACT
+        } else {
+            theme::SIDEBAR_WIDTH
+        }
+    }
+
+    pub fn pad_x_for(win_w: f32) -> f32 {
+        if Self::is_compact_for(win_w) {
+            18.0
+        } else {
+            32.0
+        }
+    }
+
+    pub fn pad_y_for(win_w: f32) -> f32 {
+        if Self::is_compact_for(win_w) {
+            22.0
+        } else {
+            28.0
+        }
+    }
+
+    pub fn content_width_for(win_w: f32) -> f32 {
+        (win_w - Self::sidebar_width_for(win_w) - 8.0 - Self::pad_x_for(win_w) * 2.0).max(200.0)
+    }
+
+    pub fn content_width(&self) -> f32 {
+        Self::content_width_for(self.window_width)
+    }
+
     pub fn arm_confirm_delete(&mut self, key: String, tx: &mut Tx) {
         self.confirm_delete_key = Some(key);
         self.confirm_delete_deadline = Some(self.now_s + 2.4);
@@ -756,20 +802,63 @@ fn nav_item(
     ico: IconName,
     target: Page,
     active: bool,
+    hovered: bool,
+    compact: bool,
+    sidebar_w: f32,
     scale: f32,
-    hair: f32,
 ) -> El {
-    let mut r = row()
+    let pill_w = (sidebar_w - 20.0).max(36.0);
+    let lit = active || hovered;
+    let ico_hex = if lit {
+        theme::HEX_TEXT
+    } else {
+        theme::HEX_TEXT_MUTED
+    };
+
+    // Match `App.qml:115-185`: ONLY the active item draws the 3D `UiHighlight` pill (`l2` +
+    // curved top rim). Hovered inactive rows NEVER draw a background rectangle (which made
+    // adjacent items touch and look stuck together) — they only brighten icon + text.
+    let mut inner = if compact {
+        row()
+            .w_full()
+            .h_full()
+            .center()
+            .child(icon(ico, ico_hex, 16.0, scale))
+    } else {
+        row()
+            .w_full()
+            .h_full()
+            .px(12.0)
+            .gap(11.0)
+            .center_y()
+            .child(icon(ico, ico_hex, 16.0, scale))
+            .child(
+                text(label)
+                    .font(theme::font_body_medium())
+                    .color(if lit {
+                        theme::text()
+                    } else {
+                        theme::text_muted()
+                    })
+                    .max_lines(1)
+                    .ellipsis("…"),
+            )
+    };
+
+    let mut r = el()
         .key(key)
         .role("tab")
+        .label(label)
         .focusable(true)
-        .w_full()
-        .h(36.0)
-        .px(12.0)
-        .gap(11.0)
-        .center_y()
+        .size(pill_w, 36.0)
         .radius(theme::RADIUS_SMALL)
-        .hover_fill(if active { theme::l2() } else { theme::l1() })
+        .on_hover_change(move |st: &mut AppState, inside: bool, _tx: &mut Tx| {
+            if inside {
+                st.hovered_nav = Some(target);
+            } else if st.hovered_nav == Some(target) {
+                st.hovered_nav = None;
+            }
+        })
         .on_press(move |st: &mut AppState, tx: &mut Tx| {
             st.page = target;
             st.close_popups(tx);
@@ -779,31 +868,22 @@ fn nav_item(
             if !st.is_demo {
                 st.service.refresh_microphones_async();
             }
-        })
-        .child(icon(
-            ico,
-            if active {
-                theme::HEX_TEXT
-            } else {
-                theme::HEX_TEXT_MUTED
-            },
-            16.0,
-            scale,
-        ))
-        .child(
-            text(label)
-                .font(theme::font_body_medium())
-                .color(if active {
-                    theme::text()
-                } else {
-                    theme::text_muted()
-                }),
-        );
+        });
 
     if active {
-        r = r.fill(theme::l2()).border(hair, theme::rim_subtle());
+        // Match `UiHighlight.qml` + `capsule_fill.frag` in linear light (softened from raw sRGB
+        // so the top specular rim whispers instead of rendering a harsh wireframe line).
+        r = r.fill(theme::l2()).child(crate::ui::controls::capsule_rim(
+            pill_w,
+            36.0,
+            theme::RADIUS_SMALL,
+            0.055,
+            0.020,
+            scale,
+        ));
     }
-    r
+    inner = inner.a11y_hidden();
+    r.child(inner)
 }
 
 fn rune_key_to_shortcut_name(key: &Key) -> Option<String> {
@@ -833,35 +913,54 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let k = theme::make_kit();
     let mut overlays = Vec::new();
 
+    let (win_w_raw, _win_h_raw) = cx.window_size();
+    let win_w = if win_w_raw > 120.0 {
+        win_w_raw
+    } else {
+        s.window_width
+    };
+    let compact = AppState::is_compact_for(win_w);
+    let sidebar_w = AppState::sidebar_width_for(win_w);
+
+    let brand_header = if compact {
+        row().h(24.0).w_full().mb(16.0).center().child(brand_logo(
+            &s.logo,
+            24.0,
+            s.service.settings.on,
+        ))
+    } else {
+        row()
+            .h(24.0)
+            .px(10.0)
+            .mb(16.0)
+            .gap(10.0)
+            .center_y()
+            .child(brand_logo(&s.logo, 24.0, s.service.settings.on))
+            .child(
+                text("OpenDitando")
+                    .font(theme::font_subtitle())
+                    .color(theme::text()),
+            )
+    };
+
     let sidebar = col()
         .key("sidebar")
-        .w(theme::SIDEBAR_WIDTH)
+        .w(sidebar_w)
         .h_full()
         .px(10.0)
         .py(18.0)
         .fill(theme::bg())
-        .child(
-            row()
-                .h(24.0)
-                .px(10.0)
-                .mb(16.0)
-                .gap(10.0)
-                .center_y()
-                .child(brand_logo(&s.logo, 24.0, s.service.settings.on))
-                .child(
-                    text("OpenDitando")
-                        .font(theme::font_subtitle())
-                        .color(theme::text()),
-                ),
-        )
+        .child(brand_header)
         .child(nav_item(
             "nav-home",
             &s.tr.t("nav.home"),
             IconName::Home,
             Page::Home,
             s.page == Page::Home,
+            s.hovered_nav == Some(Page::Home),
+            compact,
+            sidebar_w,
             scale,
-            hair,
         ))
         .child(nav_item(
             "nav-words",
@@ -869,8 +968,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             IconName::Words,
             Page::Words,
             s.page == Page::Words,
+            s.hovered_nav == Some(Page::Words),
+            compact,
+            sidebar_w,
             scale,
-            hair,
         ))
         .child(nav_item(
             "nav-models",
@@ -878,8 +979,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             IconName::Models,
             Page::Models,
             s.page == Page::Models,
+            s.hovered_nav == Some(Page::Models),
+            compact,
+            sidebar_w,
             scale,
-            hair,
         ))
         .child(el().grow(1.0))
         .child(nav_item(
@@ -888,28 +991,42 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             IconName::Settings,
             Page::Settings,
             s.page == Page::Settings,
+            s.hovered_nav == Some(Page::Settings),
+            compact,
+            sidebar_w,
             scale,
-            hair,
         ));
 
     let page_el = match s.page {
-        Page::Home => home_page::view(s, &k, scale, hair, &mut overlays).key("page-home"),
-        Page::Words => words_page::view(s, &k, scale, hair).key("page-words"),
-        Page::Models => models_page::view(s, &k, scale, hair).key("page-models"),
-        Page::Settings => settings_page::view(s, scale, hair, &mut overlays).key("page-settings"),
+        Page::Home => home_page::view(s, win_w, &k, scale, hair, &mut overlays).key("page-home"),
+        Page::Words => words_page::view(s, win_w, &k, scale, hair).key("page-words"),
+        Page::Models => models_page::view(s, win_w, &k, scale, hair).key("page-models"),
+        Page::Settings => {
+            settings_page::view(s, win_w, scale, hair, &mut overlays).key("page-settings")
+        }
     };
 
     let main_panel = col()
-        .grow(1.0)
-        .min_w(0.0)
+        .w_full()
         .h_full()
-        .my(8.0)
-        .mr(8.0)
+        .min_w(0.0)
+        .min_h(0.0)
         .radius(theme::RADIUS_PANEL)
         .fill(theme::page_bg())
         .border(hair, theme::page_border())
         .clip_rounded(14.0)
         .child(page_el);
+
+    // Wrap `main_panel` in a padded slot instead of `.h_full().my(8.0)` so the bottom margin
+    // shrinks the panel cleanly instead of pushing its bottom border 8px past the window edge!
+    let main_slot = el()
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .min_h(0.0)
+        .py(8.0)
+        .pr(8.0)
+        .child(main_panel);
 
     if s.recording_shortcut {
         let t = |key: &str| s.tr.t(key);
@@ -953,8 +1070,18 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             can_save,
             t("cancel"),
             save_label,
+            s.shortcut_popover_size,
             scale,
             hair,
+            |st: &mut AppState, rect: [f32; 4]| {
+                if rect[2] > 10.0
+                    && rect[3] > 10.0
+                    && ((st.shortcut_popover_size.0 - rect[2]).abs() > 0.5
+                        || (st.shortcut_popover_size.1 - rect[3]).abs() > 0.5)
+                {
+                    st.shortcut_popover_size = (rect[2], rect[3]);
+                }
+            },
             |st: &mut AppState, tx: &mut Tx| {
                 st.close_popups(tx);
             },
@@ -980,6 +1107,15 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .w_full()
         .h_full()
         .fill(theme::bg())
+        .on_layout(|st: &mut AppState, rect: [f32; 4]| {
+            if rect[2] > 120.0 && (st.window_width - rect[2]).abs() > 1.0 {
+                st.window_width = rect[2];
+                let est = st.content_width();
+                if (st.heatmap_width - est).abs() > 1.5 {
+                    st.heatmap_width = est;
+                }
+            }
+        })
         .on_key(|st: &mut AppState, ev: &KeyEvent, tx: &mut Tx| {
             if !st.recording_shortcut {
                 return false;
@@ -1023,7 +1159,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             true
         })
         .child(sidebar)
-        .child(main_panel);
+        .child(main_slot);
 
     // Plain stack (instead of `rune_kit::root`) so floating glass overlays mount directly at
     // `opacity: 1.0` without an isolated enter-fade wrapper that starves `effect_backdrop(true)`

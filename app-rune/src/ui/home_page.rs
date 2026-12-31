@@ -153,7 +153,9 @@ fn build_history_row(
                     el().pl(48.0).pr(32.0).pb(15.0).child(
                         text(full_text.clone())
                             .font(theme::font_body())
-                            .color(theme::text()),
+                            .color(theme::text())
+                            .w_full()
+                            .wrap(),
                     ),
                 );
             }
@@ -162,7 +164,14 @@ fn build_history_row(
     }
 }
 
-pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
+pub fn view(
+    s: &AppState,
+    win_w: f32,
+    k: &Kit,
+    scale: f32,
+    hair: f32,
+    overlays: &mut Vec<El>,
+) -> El {
     let t = |key: &str| s.tr.t(key);
     let grp = s.tr.group_sep().to_owned();
     let dec = s.tr.decimal_sep().to_owned();
@@ -196,6 +205,7 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32, overlays: &mut Vec<El>
         s.shortcut_feedback_error,
         scale,
         |st: &mut AppState, tx: &mut Tx| {
+            tx.instant();
             let next = !st.recording_shortcut;
             st.recording_shortcut = next;
             st.shortcut_anchor_key = "home-shortcut".into();
@@ -251,41 +261,78 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32, overlays: &mut Vec<El>
         ));
     }
 
-    let hero = col()
-        .w_full()
-        .gap(4.0)
-        .child(
-            row()
-                .w_full()
-                .gap(16.0)
-                .child(
-                    text(fmt_int(stats.words as f64))
-                        .font(theme::font_hero())
-                        .color(theme::text())
-                        .grow(1.0)
-                        .min_w(0.0),
-                )
-                .child(
-                    row()
-                        .gap(8.0)
-                        .center_y()
-                        .child(shortcut_pill)
-                        .child(mic_select),
-                ),
-        )
-        .child(
-            text(subtitle)
-                .font(theme::font_body())
-                .color(theme::text_muted()),
-        );
+    let compact = AppState::is_compact_for(win_w);
+    let pad_x = AppState::pad_x_for(win_w);
+    let pad_y = AppState::pad_y_for(win_w);
+    let content_w = AppState::content_width_for(win_w);
+    let stats_text = fmt_int(stats.words as f64);
+    let est_words_w = controls::inter_text_width(&stats_text, 32.0, true);
+    let est_controls_w = 136.0 + 8.0 + theme::SELECT_WIDTH;
+    let stack_hero = est_words_w + 16.0 + est_controls_w > content_w;
+
+    let hero_controls = row()
+        .gap(8.0)
+        .flex_wrap()
+        .center_y()
+        .child(shortcut_pill)
+        .child(mic_select);
+
+    let hero = if stack_hero {
+        col()
+            .w_full()
+            .gap(8.0)
+            .child(
+                text(stats_text)
+                    .font(theme::font_hero())
+                    .color(theme::text())
+                    .w_full(),
+            )
+            .child(hero_controls)
+            .child(
+                text(subtitle)
+                    .font(theme::font_body())
+                    .color(theme::text_muted())
+                    .w_full()
+                    .wrap(),
+            )
+    } else {
+        col()
+            .w_full()
+            .gap(4.0)
+            .child(
+                row()
+                    .w_full()
+                    .gap(16.0)
+                    .child(
+                        text(stats_text)
+                            .font(theme::font_hero())
+                            .color(theme::text())
+                            .grow(1.0)
+                            .min_w(0.0),
+                    )
+                    .child(hero_controls),
+            )
+            .child(
+                text(subtitle)
+                    .font(theme::font_body())
+                    .color(theme::text_muted())
+                    .w_full()
+                    .wrap(),
+            )
+    };
+
+    let search_rest =
+        (if compact { 170.0_f32 } else { 200.0_f32 }).min((content_w - 92.0).max(110.0));
+    let search_exp =
+        (if compact { 250.0_f32 } else { 310.0_f32 }).min((content_w - 92.0).max(search_rest));
 
     let search = ui_search(
         "home-search",
         &s.search_query,
         t("searchPlaceholder"),
         s.search_focused,
-        200.0,
-        310.0,
+        search_rest,
+        search_exp,
         "/",
         k,
         scale,
@@ -300,7 +347,7 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32, overlays: &mut Vec<El>
         },
     );
 
-    let heatmap_w = s.heatmap_width.max(240.0);
+    let heatmap_w = content_w.max(220.0);
     let heatmap_host = col()
         .key("home-heatmap-host")
         .w_full()
@@ -332,8 +379,8 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32, overlays: &mut Vec<El>
 
     let mut content = col()
         .w_full()
-        .px(32.0)
-        .py(28.0)
+        .px(pad_x)
+        .py(pad_y)
         .child(hero)
         .child(el().h(24.0))
         .child(heatmap_host)
@@ -372,7 +419,9 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32, overlays: &mut Vec<El>
                     .child(
                         text(t("firstUseHint"))
                             .font(theme::font_body())
-                            .color(theme::text_muted()),
+                            .color(theme::text_muted())
+                            .w_full()
+                            .wrap(),
                     ),
             );
             if !dl_active && !dl_paused {

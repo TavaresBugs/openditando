@@ -172,6 +172,8 @@ pub const ROW_HEIGHT_COMPACT: f32 = 50.0;
 pub const ROW_PAD_X: f32 = 16.0;
 pub const SELECT_WIDTH: f32 = 210.0;
 pub const SIDEBAR_WIDTH: f32 = 188.0;
+pub const SIDEBAR_WIDTH_COMPACT: f32 = 58.0;
+pub const COMPACT_BREAKPOINT: f32 = 760.0;
 
 pub const RADIUS_CARD: f32 = 16.0;
 pub const RADIUS_PANEL: f32 = 12.0;
