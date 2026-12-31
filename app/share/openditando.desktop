@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Application
+Name=OpenDitando
+Comment=Offline voice dictation
+Comment[pt_BR]=Ditado por voz offline
+Exec=openditando
+Icon=openditando
+Terminal=false
+Categories=Utility;
+StartupWMClass=openditando
+Actions=history;settings;
+
+[Desktop Action history]
+Name=History
+Name[pt_BR]=Histórico
+Exec=openditando home
+
+[Desktop Action settings]
+Name=Settings
+Name[pt_BR]=Configurações
+Exec=openditando settings

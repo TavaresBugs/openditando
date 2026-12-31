@@ -1,0 +1,10 @@
+[package]
+name = "ditando-model"
+version = "0.1.0"
+edition = "2024"
+description = "Model runner helper for OpenDitando, started only when a local model file is chosen"
+license = "MIT"
+
+[dependencies]
+serde_json = "1"
+transcribe-cpp = { version = "0.6", default-features = false }

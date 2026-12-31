@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "jhontavares.ditando",
+  "name": "OpenDitando",
+  "version": "0.1.0",
+  "author": "jhontavares",
+  "license": "MIT",
+  "description": "Offline dictation in a small balloon: the voice, the words as they come, and the text where the cursor is",
+  "kinds": [
+    "service",
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "service": "Service.qml",
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "OpenDitando",
+    "description": "Starts dictation and holds its settings",
+    "category": "Productivity",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
