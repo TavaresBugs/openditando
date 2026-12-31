@@ -44,6 +44,7 @@ pub struct AppState {
     // UI transient state
     pub search_query: TextEdit,
     pub search_focused: bool,
+    pub heatmap_width: f32,
     pub expanded_history_key: Option<String>,
     pub word_input: TextEdit,
     pub heard_input: TextEdit,
@@ -92,6 +93,7 @@ impl AppState {
             now_ms: now_epoch_ms(),
             search_query: TextEdit::default(),
             search_focused: false,
+            heatmap_width: 680.0,
             expanded_history_key: None,
             word_input: TextEdit::default(),
             heard_input: TextEdit::default(),
@@ -226,6 +228,7 @@ impl AppState {
             now_ms,
             search_query: TextEdit::default(),
             search_focused: false,
+            heatmap_width: 680.0,
             expanded_history_key: None,
             word_input: TextEdit::default(),
             heard_input: TextEdit::default(),

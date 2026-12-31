@@ -1,10 +1,18 @@
 //! Shared UI primitives mirroring `app/ui/SectionTitle.qml`, `UiCard.qml`, `UiSetting.qml`,
-//! `KeyCaps.qml`, `Badge`, and full-width `Heatmap.qml`.
+//! `KeyCaps.qml`, `Badge`, and single-bitmap full-width `Heatmap.qml`.
 
-use rune::{Color, El, col, el, text};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+
+use rune::{El, Pixels, SvgRasterOptions, col, el, text};
 
 use crate::logic::YearHeatmap;
 use crate::theme;
+
+thread_local! {
+    static HEATMAP_CACHE: RefCell<HashMap<(u32, u32, u64), Pixels>> = RefCell::new(HashMap::new());
+}
 
 pub fn heading(title: &str) -> El {
     text(title).font(theme::font_heading()).color(theme::text())
@@ -64,15 +72,17 @@ pub fn empty_state(message: &str, _hair: f32) -> El {
         )
 }
 
-/// Full-width 53x7 year heatmap mirroring `app/ui/Heatmap.qml` lines 15-27.
-/// Scales `col_step` across the full available panel width so `Jan..Dez` aligns edge-to-edge.
-pub fn heatmap_view(hm: &YearHeatmap, available_width: f32) -> El {
+/// Full-width 53x7 year heatmap mirroring `app/ui/Heatmap.qml`:
+/// Rasterizes all 371 cells into **1 cached `Pixels` bitmap** (just like Qt's single GPU
+/// `ShaderEffect` over a 53x7 PGM texture), avoiding 371 layout nodes in Rune.
+pub fn heatmap_view(hm: &YearHeatmap, available_width: f32, scale: f32) -> El {
     let weeks = hm.weeks.max(1);
     let cell_gap = 3.0f32;
-    let raw_cell = ((available_width - cell_gap * (weeks - 1) as f32) / weeks as f32).max(5.0);
-    let cell_size = raw_cell.floor().max(5.0);
+    let width = available_width.max(240.0);
+    let raw_cell = ((width - cell_gap * (weeks - 1) as f32) / weeks as f32).max(4.0);
+    let cell_size = raw_cell.floor().max(4.0);
     let col_step = if weeks > 1 {
-        (available_width - cell_size) / (weeks - 1) as f32
+        (width - cell_size) / (weeks - 1) as f32
     } else {
         cell_size + cell_gap
     };
@@ -92,28 +102,61 @@ pub fn heatmap_view(hm: &YearHeatmap, available_width: f32) -> El {
         );
     }
 
-    let mut grid = el().size(grid_w, grid_h);
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    weeks.hash(&mut hasher);
     for cell in &hm.cells {
-        if cell.future {
-            continue;
-        }
-        let color = match cell.level {
-            0 => Color::WHITE.alpha(0.05),
-            1 => theme::accent().alpha(0.28),
-            2 => theme::accent().alpha(0.50),
-            3 => theme::accent().alpha(0.75),
-            _ => theme::accent(),
-        };
-        grid = grid.child(
-            el().size(cell_size, cell_size)
-                .radius(cell_r)
-                .fill(color)
-                .absolute(
-                    (cell.col as f32 * col_step).round(),
-                    cell.row as f32 * row_step,
-                ),
-        );
+        cell.future.hash(&mut hasher);
+        cell.level.hash(&mut hasher);
     }
+    let cells_hash = hasher.finish();
+    let sc_key = (scale.max(1.0) * 100.0).round() as u32;
+    let key = (grid_w as u32, sc_key, cells_hash);
 
-    col().w_full().child(months_row).child(grid)
+    let px = HEATMAP_CACHE.with(|cache| {
+        if let Some(found) = cache.borrow().get(&key) {
+            return found.clone();
+        }
+        let sc = scale.max(1.0);
+        let rw = (grid_w * sc).round() as u32;
+        let rh = (grid_h * sc).round() as u32;
+        let mut svg = format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 {grid_w:.1} {grid_h:.1}' width='{rw}' height='{rh}'>"
+        );
+        for cell in &hm.cells {
+            if cell.future {
+                continue;
+            }
+            let (fill, opacity) = match cell.level {
+                0 => ("#ffffff", 0.05),
+                1 => ("#c6613f", 0.28),
+                2 => ("#c6613f", 0.50),
+                3 => ("#c6613f", 0.75),
+                _ => ("#c6613f", 1.00),
+            };
+            let cx = (cell.col as f32 * col_step).round();
+            let cy = cell.row as f32 * row_step;
+            svg.push_str(&format!(
+                "<rect x='{cx:.0}' y='{cy:.0}' width='{cell_size:.0}' height='{cell_size:.0}' rx='{cell_r:.0}' fill='{fill}' fill-opacity='{opacity:.2}'/>"
+            ));
+        }
+        svg.push_str("</svg>");
+        let out = Pixels::new();
+        if let Ok((ow, oh, rgba)) =
+            rune::svg_rgba_with_options(svg.as_bytes(), &SvgRasterOptions::new(rw.max(rh)))
+        {
+            out.replace(ow, oh, rgba);
+        }
+        // Keep cache tiny across live window resizes.
+        let mut map = cache.borrow_mut();
+        if map.len() > 8 {
+            map.clear();
+        }
+        map.insert(key, out.clone());
+        out
+    });
+
+    col()
+        .w_full()
+        .child(months_row)
+        .child(el().size(grid_w, grid_h).pixels(&px).a11y_hidden())
 }

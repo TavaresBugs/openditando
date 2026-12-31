@@ -101,7 +101,7 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
             .px(theme::ROW_PAD_X)
             .py(10.0)
             .gap(12.0)
-            .hover_fill(theme::l2().alpha(0.5))
+            .hover_fill(theme::l1())
             .center_y()
             .on_press(|st: &mut AppState, tx: &mut Tx| {
                 tx.motion(theme::spring_ui());

@@ -418,7 +418,7 @@ pub fn ui_button_with_icon<S: 'static>(
                 true,
                 scale,
             ))
-            .hover_fill(theme::main_hover_top().alpha(0.28));
+            .hover_fill(theme::main_hover_top());
     } else if top_a > 0.0 {
         btn = btn
             .child(capsule_rim(
@@ -640,8 +640,7 @@ pub fn ui_search<S: 'static>(
         .plain()
         .placeholder(placeholder)
         .on_edit(on_edit)
-        .build(&input_kit)
-        .on_focus_change(on_focus);
+        .build(&input_kit);
 
     let show_chip = has_text || !shortcut_hint.is_empty();
     let trail = if show_chip {
@@ -693,6 +692,7 @@ pub fn ui_search<S: 'static>(
             },
         )
         .reflow_motion(theme::spring_ui())
+        .on_focus_within_change(on_focus)
         .center_y()
         .child(
             el().size(15.0, 15.0)
@@ -718,19 +718,20 @@ pub fn ui_search<S: 'static>(
         bar = bar.child(t);
     }
 
-    if focused {
-        el().size(w, theme::FIELD_HEIGHT)
-            .child(
-                el().absolute(-4.0, -4.0)
-                    .size(w + 8.0, theme::FIELD_HEIGHT + 8.0)
-                    .radius((theme::FIELD_HEIGHT + 8.0) * 0.5)
-                    .fill(theme::focus_halo())
-                    .a11y_hidden(),
-            )
-            .child(bar)
-    } else {
-        bar
-    }
+    // Keep the outer wrapper identical whether focused or not so `reflow_motion` never remounts
+    // `bar` (which broke smooth 200->310 width interpolation on focus).
+    el().size(w, theme::FIELD_HEIGHT)
+        .reflow_motion(theme::spring_ui())
+        .child(
+            el().absolute(-4.0, -4.0)
+                .size(w + 8.0, theme::FIELD_HEIGHT + 8.0)
+                .radius((theme::FIELD_HEIGHT + 8.0) * 0.5)
+                .fill(theme::focus_halo())
+                .opacity(if focused { 1.0 } else { 0.0 })
+                .reflow_motion(theme::spring_ui())
+                .a11y_hidden(),
+        )
+        .child(bar)
 }
 
 /// `UiField.qml` (action variant) — exact 46px long capsule with embedded `main` button inside.
@@ -936,7 +937,7 @@ pub fn ui_button_tx<S: 'static>(
                 true,
                 scale,
             ))
-            .hover_fill(theme::main_hover_top().alpha(0.28));
+            .hover_fill(theme::main_hover_top());
     } else if top_a > 0.0 {
         btn = btn
             .child(capsule_rim(

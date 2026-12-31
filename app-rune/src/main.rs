@@ -17,6 +17,9 @@ use crate::app::{AppState, Page, view};
 use crate::compositor::GlassCompositor;
 
 fn main() {
+    // Match Qt's `app.setDesktopFileName("openditando")` so Hyprland window rules apply.
+    rune::set_app_id("openditando");
+
     let app = App::new(AppSpec::<AppState> {
         scenes: &[
             ("home", |s| {

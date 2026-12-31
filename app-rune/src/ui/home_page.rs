@@ -149,8 +149,19 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32, overlays: &mut Vec<El>
     let (flat_rows, _) =
         logic::flatten_history(&s.service.history, &s.search_query.text, s.now_ms, &t);
 
-    // Panel width = 940 - sidebar(188) - rightMargin(8) - padX(32*2) = 680px.
-    let heatmap_w = (940.0 - theme::SIDEBAR_WIDTH - 8.0 - 64.0).max(240.0);
+    // Live container width fed back by `on_layout` so the heatmap adapts at any window size.
+    let heatmap_w = s.heatmap_width.max(240.0);
+
+    let heatmap_host = col()
+        .key("home-heatmap-host")
+        .w_full()
+        .min_w(0.0)
+        .on_layout(|st: &mut AppState, rect: [f32; 4]| {
+            if rect[2] > 120.0 && (st.heatmap_width - rect[2]).abs() > 1.5 {
+                st.heatmap_width = rect[2];
+            }
+        })
+        .child(components::heatmap_view(&heatmap, heatmap_w, scale));
 
     let mut content = col()
         .w_full()
@@ -158,7 +169,7 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32, overlays: &mut Vec<El>
         .py(28.0)
         .child(hero)
         .child(el().h(24.0))
-        .child(components::heatmap_view(&heatmap, heatmap_w))
+        .child(heatmap_host)
         .child(el().h(30.0))
         .child(
             row()
