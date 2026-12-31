@@ -19,10 +19,42 @@ use crate::compositor::GlassCompositor;
 fn main() {
     let app = App::new(AppSpec::<AppState> {
         scenes: &[
-            ("home", |s| *s = AppState::new_demo(Page::Home)),
-            ("words", |s| *s = AppState::new_demo(Page::Words)),
-            ("models", |s| *s = AppState::new_demo(Page::Models)),
-            ("settings", |s| *s = AppState::new_demo(Page::Settings)),
+            ("home", |s| {
+                *s = AppState::new_demo_with_options(Page::Home, false)
+            }),
+            ("words", |s| {
+                *s = AppState::new_demo_with_options(Page::Words, false)
+            }),
+            ("models", |s| {
+                *s = AppState::new_demo_with_options(Page::Models, false)
+            }),
+            ("models_extra", |s| {
+                *s = AppState::new_demo_with_options(Page::Models, true)
+            }),
+            ("settings", |s| {
+                *s = AppState::new_demo_with_options(Page::Settings, false)
+            }),
+            ("select_open", |s| {
+                *s = AppState::new_demo_with_options(Page::Settings, false);
+                s.settings_mic_menu_open = true;
+            }),
+            ("search_focus", |s| {
+                *s = AppState::new_demo_with_options(Page::Home, false);
+                s.search_focused = true;
+            }),
+            ("tinyasr_drawer", |s| {
+                *s = AppState::new_demo_with_options(Page::Models, false);
+                s.tinyasr_languages_open = true;
+            }),
+            ("shortcut_popover", |s| {
+                *s = AppState::new_demo_with_options(Page::Settings, false);
+                s.recording_shortcut = true;
+                s.shortcut_anchor_key = "shortcut-control".into();
+            }),
+            ("seg_top", |s| {
+                *s = AppState::new_demo_with_options(Page::Settings, false);
+                s.service.settings.edge = "top".into();
+            }),
         ],
         fonts: &[
             include_bytes!("../../app/ui/fonts/Inter-Regular.ttf"),
@@ -83,5 +115,36 @@ mod tests {
         rt.pointer_up(kx, ky);
         rt.frame(0.0);
         assert!(rt.state.recording_shortcut);
+
+        // Cancel via Escape restores state
+        let (cx, cy) = rt.find("shortcut-cancel").expect("shortcut-cancel");
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        rt.frame(0.0);
+        assert!(!rt.state.recording_shortcut);
+
+        // Select popup opens anchored and closes cleanly
+        let (mx, my) = rt.find("settings-mic-select").expect("settings-mic-select");
+        rt.pointer_down(mx, my);
+        rt.pointer_up(mx, my);
+        rt.frame(0.0);
+        assert!(rt.state.settings_mic_menu_open);
+        assert!(rt.find("settings-mic-popup").is_some());
+        rt.pointer_down(mx, my);
+        rt.pointer_up(mx, my);
+        rt.frame(0.0);
+
+        // Models TinyASR collapsible drawer opens cleanly
+        let (nvx, nvy) = rt.find("nav-models").unwrap();
+        rt.pointer_down(nvx, nvy);
+        rt.pointer_up(nvx, nvy);
+        rt.frame(0.0);
+        let (tx, ty) = rt
+            .find("tinyasr-languages-toggle")
+            .expect("tinyasr-languages-toggle");
+        rt.pointer_down(tx, ty);
+        rt.pointer_up(tx, ty);
+        rt.frame(0.0);
+        assert!(rt.state.tinyasr_languages_open);
     }
 }

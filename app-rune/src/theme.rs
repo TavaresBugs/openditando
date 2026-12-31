@@ -1,6 +1,6 @@
 //! Exact visual tokens from `app/ui/Theme.qml`, converted sRGB -> linear for Rune.
 
-use rune::{Color, TextStyle};
+use rune::{Color, Curve, Easing, Spring, TextStyle};
 use rune_kit::Kit;
 
 // Raw sRGB hex values kept alongside linear `Color` helpers for SVG icon rasterization.
@@ -76,11 +76,43 @@ pub fn main_top() -> Color {
 pub fn main_bottom() -> Color {
     Color::srgb(0x673727)
 }
+pub fn main_hover_top() -> Color {
+    Color::srgb(0x874b36)
+}
+pub fn main_hover_bottom() -> Color {
+    Color::srgb(0x743f2d)
+}
 pub fn main_text() -> Color {
     Color::srgb(HEX_MAIN_TEXT)
 }
 pub fn main_top_edge() -> Color {
     Color::WHITE.alpha(0.18)
+}
+
+// Focus & field interaction tokens (Theme.qml L86-L106)
+pub fn focus_ring() -> Color {
+    Color::WHITE.alpha(0.40)
+}
+pub fn focus_halo() -> Color {
+    Color::WHITE.alpha(0.045)
+}
+pub fn field_bg_focus() -> Color {
+    Color::WHITE.alpha(0.095)
+}
+pub fn field_bg_hover() -> Color {
+    Color::WHITE.alpha(0.10)
+}
+pub fn field_border_focus() -> Color {
+    Color::WHITE.alpha(0.20)
+}
+pub fn chip_bg() -> Color {
+    Color::WHITE.alpha(0.055)
+}
+pub fn chip_bg_hover() -> Color {
+    Color::WHITE.alpha(0.14)
+}
+pub fn select_hover_bg() -> Color {
+    Color::WHITE.alpha(0.12)
 }
 
 // Danger (Theme.qml L77-L83)
@@ -135,6 +167,8 @@ pub const CONTROL_HEIGHT_COMPACT: f32 = 30.0;
 pub const ICON_BUTTON_SIZE: f32 = 32.0;
 pub const FIELD_HEIGHT: f32 = 36.0;
 pub const FIELD_ACTION_HEIGHT: f32 = 46.0;
+pub const ROW_HEIGHT: f32 = 58.0;
+pub const ROW_HEIGHT_COMPACT: f32 = 50.0;
 pub const ROW_PAD_X: f32 = 16.0;
 pub const SELECT_WIDTH: f32 = 210.0;
 pub const SIDEBAR_WIDTH: f32 = 188.0;
@@ -142,12 +176,53 @@ pub const SIDEBAR_WIDTH: f32 = 188.0;
 pub const RADIUS_CARD: f32 = 16.0;
 pub const RADIUS_PANEL: f32 = 12.0;
 pub const RADIUS_SMALL: f32 = 12.0;
+pub const RADIUS_ROW: f32 = 14.0;
 pub const RADIUS_CAPSULE: f32 = 17.0;
 pub const RADIUS_POPUP: f32 = 18.0;
 pub const RADIUS_FIELD: f32 = 23.0;
 pub const RADIUS_CHIP: f32 = 7.0;
 pub const RADIUS_CHIP_LARGE: f32 = 9.0;
 pub const RADIUS_SEGMENT: f32 = 14.0;
+pub const RADIUS_SELECT_ITEM: f32 = 13.0;
+
+/// Exact spring curve from `Theme.qml`: `mola(t) = 1 - exp(-6.2 * t) * cos(7.2 * t)`.
+pub fn mola(t: f32) -> f32 {
+    if t <= 0.0 {
+        0.0
+    } else if t >= 1.0 {
+        1.0
+    } else {
+        1.0 - (-6.2 * t).exp() * (7.2 * t).cos()
+    }
+}
+
+pub fn ease_out() -> Easing {
+    Easing::cubic(0.22, 1.0, 0.36, 1.0)
+}
+
+pub fn spring_ui() -> Spring {
+    Spring::new(0.42, 0.24)
+}
+
+pub fn spring_segment() -> Spring {
+    Spring::new(0.46, 0.22)
+}
+
+pub fn spring_press_up() -> Spring {
+    Spring::new(0.45, 0.26)
+}
+
+pub fn curve_press_down() -> Curve {
+    Curve::tween(0.09, Easing::EASE_OUT)
+}
+
+pub fn curve_color() -> Curve {
+    Curve::tween(0.18, ease_out())
+}
+
+pub fn curve_chevron() -> Curve {
+    Curve::tween(0.32, ease_out())
+}
 
 // Typography scale (Theme.qml L119-L125)
 pub fn font_caption() -> TextStyle {

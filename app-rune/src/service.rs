@@ -140,6 +140,8 @@ pub struct AppService {
     pub packs: Vec<LanguagePack>,
     pub microphones: Vec<Microphone>,
     pub shortcut_keys: Vec<String>,
+    pub shortcut_error: bool,
+    pub recipe_error: String,
     pub engine_path: PathBuf,
 }
 
@@ -172,6 +174,8 @@ impl AppService {
             packs: Vec::new(),
             microphones,
             shortcut_keys: vec!["ALT".into(), "SPACE".into()],
+            shortcut_error: false,
+            recipe_error: String::new(),
             engine_path,
         }
     }
@@ -324,6 +328,122 @@ impl AppService {
         }
         self.update_settings(|s| s.history_retention = valid)?;
         Ok(removed)
+    }
+
+    pub fn set_language(&mut self, code: &str, enabled: bool) -> std::io::Result<()> {
+        let clean = code.trim().to_owned();
+        if clean.is_empty() {
+            return Ok(());
+        }
+        self.update_settings(|cfg| {
+            cfg.languages.retain(|l| l != &clean);
+            if enabled {
+                cfg.languages.push(clean.clone());
+            }
+        })
+    }
+
+    pub fn set_shortcut_keys(&mut self, keys: Vec<String>) -> Result<(), String> {
+        let check = logic::validate_shortcut_keys(&keys);
+        if !check.ok {
+            self.shortcut_error = true;
+            return Err(check.error.to_owned());
+        }
+        self.shortcut_keys = check.keys;
+        self.shortcut_error = false;
+        Ok(())
+    }
+
+    /// Mirrors `AppService.qml`'s `addModel(recipe)`: validates the recipe, runs the engine CLI
+    /// when available, or writes `models/<slug>.json` atomically for local/direct recipes.
+    pub fn add_model_recipe(&mut self, recipe: Value) -> Result<String, String> {
+        self.recipe_error.clear();
+        let target = recipe
+            .get("file")
+            .or_else(|| recipe.get("url"))
+            .or_else(|| recipe.get("run"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if target.is_empty() {
+            self.recipe_error = "badModel".into();
+            return Err(self.recipe_error.clone());
+        }
+        let raw_name = recipe
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let display_name = if !raw_name.is_empty() {
+            raw_name.to_owned()
+        } else {
+            target
+                .rsplit('/')
+                .next()
+                .unwrap_or("model")
+                .trim_end_matches(".gguf")
+                .trim_end_matches(".bin")
+                .to_owned()
+        };
+        let slug: String = display_name
+            .to_lowercase()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect::<String>()
+            .trim_matches('-')
+            .to_owned();
+        let id = if slug.is_empty() {
+            "custom-model".into()
+        } else {
+            slug
+        };
+
+        if self.engine_path.is_file() {
+            let json_payload = serde_json::to_vec(&recipe).unwrap_or_default();
+            if let Ok(mut child) = Command::new(&self.engine_path)
+                .arg("add-model")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+            {
+                if let Some(mut stdin) = child.stdin.take() {
+                    use std::io::Write;
+                    let _ = stdin.write_all(&json_payload);
+                }
+                if let Ok(out) = child.wait_with_output() {
+                    if out.status.success() {
+                        self.reload_models();
+                        return Ok(id);
+                    }
+                    let err_txt = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+                    self.recipe_error = if err_txt.is_empty() {
+                        "badModel".into()
+                    } else {
+                        err_txt
+                    };
+                    return Err(self.recipe_error.clone());
+                }
+            }
+        }
+
+        // Direct fallback when running offline without the engine binary.
+        let mut obj = recipe.clone();
+        if let Some(map) = obj.as_object_mut() {
+            map.entry("name".to_owned())
+                .or_insert_with(|| Value::String(display_name));
+        }
+        let path = self.paths.models_dir.join(format!("{id}.json"));
+        let content = format!(
+            "{}\n",
+            serde_json::to_string_pretty(&obj).map_err(|_| "badModel".to_owned())?
+        );
+        watched_file::write_atomic(&path, &content, false).map_err(|_| {
+            self.recipe_error = "badModel".into();
+            self.recipe_error.clone()
+        })?;
+        self.reload_models();
+        Ok(id)
     }
 
     pub fn active_model(&self) -> Option<&ModelInfo> {
@@ -480,6 +600,38 @@ mod tests {
         assert_eq!(svc.apply_retention("1w", now).unwrap(), 1);
         assert_eq!(svc.history.len(), 1);
         assert_eq!(svc.history[0].text, "keep");
+
+        // Language toggle persists cleanly without duplicates
+        svc.set_language("es", true).unwrap();
+        assert!(svc.settings.languages.contains(&"es".to_owned()));
+        svc.set_language("es", true).unwrap();
+        assert_eq!(
+            svc.settings.languages.iter().filter(|l| *l == "es").count(),
+            1
+        );
+        svc.set_language("es", false).unwrap();
+        assert!(!svc.settings.languages.contains(&"es".to_owned()));
+
+        // Shortcut validation
+        assert!(svc.set_shortcut_keys(vec!["K".into()]).is_err());
+        assert!(
+            svc.set_shortcut_keys(vec!["CTRL".into(), "SHIFT".into(), "SPACE".into()])
+                .is_ok()
+        );
+        assert_eq!(svc.shortcut_keys, vec!["CTRL", "SHIFT", "SPACE"]);
+
+        // Model recipe persistence (offline fallback path — keep unit test isolated from real engine)
+        svc.engine_path = dir.join("missing-engine");
+        let id = svc
+            .add_model_recipe(logic::build_model_recipe(
+                "Test Whisper",
+                "/tmp/whisper-test.bin",
+                "",
+                "",
+            ))
+            .unwrap();
+        assert_eq!(id, "test-whisper");
+        assert!(svc.models.iter().any(|m| m.id == "test-whisper"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -13,26 +13,28 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::f32::consts::PI;
 
-use rune::{Color, El, Pixels, SvgRasterOptions, TextEdit, Tx, col, el, row, text};
+use rune::{Align, Color, El, Pixels, Side, SvgRasterOptions, TextEdit, Tx, col, el, row, text};
 use rune_kit::{Kit, TextInput};
 
 use crate::theme;
 use crate::ui::icons::{IconName, icon};
 
 thread_local! {
-    static RIM_CACHE: RefCell<HashMap<(u32, u32, u32, u32, u32), Pixels>> = RefCell::new(HashMap::new());
+    static RIM_CACHE: RefCell<HashMap<(u32, u32, u32, u32, u32, bool), Pixels>> = RefCell::new(HashMap::new());
 }
 
 /// Exact curved 1px inner rim approximating `app/ui/shaders/capsule_fill.frag`.
-/// Uses a linear vertical fade over the top 36% of the capsule height plus a subtle hairline
-/// all around — following the rounded corner arc seamlessly with zero backdrop copy.
-pub fn capsule_rim(
+/// When `main_grad` is true, also bakes the `#78422f -> #673727` vertical button gradient
+/// from `UiButton.qml` into the same single cached bitmap so there are zero extra layers.
+pub fn capsule_rim_with_grad(
     width: f32,
     height: f32,
     radius: f32,
     top_alpha: f32,
     border_alpha: f32,
+    main_grad: bool,
     scale: f32,
 ) -> El {
     let w = width.max(2.0).round() as u32;
@@ -40,7 +42,7 @@ pub fn capsule_rim(
     let r_x10 = (radius.min(height * 0.5) * 10.0).round() as u32;
     let ta_x100 = (top_alpha * 100.0).round() as u32;
     let ba_x100 = (border_alpha * 100.0).round() as u32;
-    let key = (w, h, r_x10, ta_x100, ba_x100);
+    let key = (w, h, r_x10, ta_x100, ba_x100, main_grad);
 
     let px = RIM_CACHE.with(|cache| {
         if let Some(found) = cache.borrow().get(&key) {
@@ -50,15 +52,34 @@ pub fn capsule_rim(
         let rw = (w as f32 * sc).round() as u32;
         let rh = (h as f32 * sc).round() as u32;
         let r = radius.min(height * 0.5);
+        let bg_fill = if main_grad {
+            format!(
+                "<linearGradient id='mg' x1='0' y1='0' x2='0' y2='1'>\
+                   <stop offset='0%' stop-color='#78422f'/>\
+                   <stop offset='100%' stop-color='#673727'/>\
+                 </linearGradient>"
+            )
+        } else {
+            String::new()
+        };
+        let bg_rect = if main_grad {
+            format!(
+                "<rect x='0' y='0' width='{w}' height='{h}' rx='{r:.2}' fill='url(#mg)'/>"
+            )
+        } else {
+            String::new()
+        };
         let svg = format!(
             "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 {w} {h}' width='{rw}' height='{rh}' fill='none'>\
              <defs>\
+               {bg_fill}\
                <linearGradient id='toprim' x1='0' y1='0' x2='0' y2='1'>\
                  <stop offset='0%' stop-color='#ffffff' stop-opacity='{top_alpha:.3}'/>\
                  <stop offset='20%' stop-color='#ffffff' stop-opacity='{mid:.3}'/>\
                  <stop offset='40%' stop-color='#ffffff' stop-opacity='0'/>\
                </linearGradient>\
              </defs>\
+             {bg_rect}\
              <rect x='0.5' y='0.5' width='{iw:.2}' height='{ih:.2}' rx='{ir:.2}' stroke='#ffffff' stroke-opacity='{border_alpha:.3}' stroke-width='1'/>\
              <rect x='0.5' y='0.5' width='{iw:.2}' height='{ih:.2}' rx='{ir:.2}' stroke='url(#toprim)' stroke-width='1'/>\
              </svg>",
@@ -68,7 +89,9 @@ pub fn capsule_rim(
             ir = (r - 0.5).max(0.5),
         );
         let out = Pixels::new();
-        if let Ok((ow, oh, rgba)) = rune::svg_rgba_with_options(svg.as_bytes(), &SvgRasterOptions::new(rw.max(rh))) {
+        if let Ok((ow, oh, rgba)) =
+            rune::svg_rgba_with_options(svg.as_bytes(), &SvgRasterOptions::new(rw.max(rh)))
+        {
             out.replace(ow, oh, rgba);
         }
         cache.borrow_mut().insert(key, out.clone());
@@ -79,6 +102,17 @@ pub fn capsule_rim(
         .size(width, height)
         .pixels(&px)
         .a11y_hidden()
+}
+
+pub fn capsule_rim(
+    width: f32,
+    height: f32,
+    radius: f32,
+    top_alpha: f32,
+    border_alpha: f32,
+    scale: f32,
+) -> El {
+    capsule_rim_with_grad(width, height, radius, top_alpha, border_alpha, false, scale)
 }
 
 /// `SectionTitle.qml` — `heading: true` (21px DemiBold), or group label (12px Medium faint).
@@ -194,7 +228,8 @@ pub fn ui_switch<S: 'static>(
         )
 }
 
-/// `UiSegmented.qml` — capsule well (`black 28%`) with raised active pill & curved SDF rim.
+/// `UiSegmented.qml` + `UiHighlight.qml` — capsule well (`black 28%`) with a single keyed
+/// sliding active pill (`reflow_motion` spring matching "a gota") & curved SDF rim.
 pub fn ui_segmented<S: 'static>(
     key: impl Into<String>,
     options: &[(&str, String)],
@@ -203,17 +238,36 @@ pub fn ui_segmented<S: 'static>(
     hair: f32,
     on_pick: impl Fn(&mut S, usize) + Clone + 'static,
 ) -> El {
+    let key_str = key.into();
     let pad = 3.0f32;
     let seg_w = 90.0f32;
     let total_w = options.len() as f32 * seg_w + pad * 2.0;
     let h = theme::CONTROL_HEIGHT;
     let seg_h = h - pad * 2.0;
+    let drop_x = pad + active_index.min(options.len().saturating_sub(1)) as f32 * seg_w;
+
+    let drop = el()
+        .key(format!("{key_str}-drop"))
+        .absolute(drop_x, pad)
+        .size(seg_w, seg_h)
+        .radius(theme::RADIUS_SEGMENT)
+        .fill(theme::segment_active_bg())
+        .reflow_motion(theme::spring_segment())
+        .child(capsule_rim(
+            seg_w,
+            seg_h,
+            theme::RADIUS_SEGMENT,
+            0.25,
+            0.06,
+            scale,
+        ))
+        .a11y_hidden();
 
     let mut seg_row = row().size(total_w, h).padding(pad).center_y();
     for (i, (id, label)) in options.iter().enumerate() {
         let active = i == active_index;
         let pick_cb = on_pick.clone();
-        let mut pill = el()
+        let pill = el()
             .key(format!("segment-{id}"))
             .role("radio")
             .label(label.clone())
@@ -222,7 +276,10 @@ pub fn ui_segmented<S: 'static>(
             .size(seg_w, seg_h)
             .radius(theme::RADIUS_SEGMENT)
             .center()
-            .on_press(move |st: &mut S| pick_cb(st, i))
+            .on_press(move |st: &mut S, tx: &mut Tx| {
+                tx.motion(theme::spring_segment());
+                pick_cb(st, i);
+            })
             .child(
                 text(label.clone())
                     .font(theme::font_body_medium())
@@ -231,27 +288,19 @@ pub fn ui_segmented<S: 'static>(
                     } else {
                         theme::text_muted()
                     })
+                    .text_color_motion(theme::curve_color())
                     .a11y_hidden(),
             );
-        if active {
-            pill = pill.fill(theme::segment_active_bg()).child(capsule_rim(
-                seg_w,
-                seg_h,
-                theme::RADIUS_SEGMENT,
-                0.25,
-                0.06,
-                scale,
-            ));
-        }
         seg_row = seg_row.child(pill);
     }
 
-    el().key(key.into())
+    el().key(key_str)
         .role("radiogroup")
         .size(total_w, h)
         .radius(theme::RADIUS_CAPSULE)
         .fill(theme::well_bg())
         .border(hair, theme::well_border())
+        .child(drop)
         .child(seg_row)
 }
 
@@ -342,7 +391,11 @@ pub fn ui_button_with_icon<S: 'static>(
         .focusable(enabled)
         .size(btn_w, theme::CONTROL_HEIGHT)
         .radius(theme::RADIUS_CAPSULE)
-        .fill(bg)
+        .fill(if variant == ButtonVariant::Main {
+            Color::TRANSPARENT
+        } else {
+            bg
+        })
         .shadow(
             1.0,
             2.0,
@@ -352,23 +405,42 @@ pub fn ui_button_with_icon<S: 'static>(
                 theme::shadow_soft()
             },
         )
-        .center()
-        .child(content);
+        .center();
 
-    if top_a > 0.0 {
-        btn = btn.child(capsule_rim(
-            btn_w,
-            theme::CONTROL_HEIGHT,
-            theme::RADIUS_CAPSULE,
-            top_a,
-            border_a,
-            scale,
-        ));
+    if variant == ButtonVariant::Main {
+        btn = btn
+            .child(capsule_rim_with_grad(
+                btn_w,
+                theme::CONTROL_HEIGHT,
+                theme::RADIUS_CAPSULE,
+                top_a,
+                border_a,
+                true,
+                scale,
+            ))
+            .hover_fill(theme::main_hover_top().alpha(0.28));
+    } else if top_a > 0.0 {
+        btn = btn
+            .child(capsule_rim(
+                btn_w,
+                theme::CONTROL_HEIGHT,
+                theme::RADIUS_CAPSULE,
+                top_a,
+                border_a,
+                scale,
+            ))
+            .hover_fill(theme::l3());
     } else {
-        btn = btn.border(1.0 / scale.max(1.0), theme::danger_border());
+        btn = btn
+            .border(1.0 / scale.max(1.0), theme::danger_border())
+            .hover_fill(Color::srgb(0xe25446).alpha(0.24));
     }
+    btn = btn.child(content);
     if enabled {
-        btn = btn.on_press(on_press);
+        btn = btn
+            .press_scale(0.955)
+            .press_motion(theme::curve_press_down(), theme::spring_press_up())
+            .on_press(on_press);
     } else {
         btn = btn.opacity(0.45);
     }
@@ -401,6 +473,9 @@ pub fn ui_icon_button<S: 'static>(
         .focusable(true)
         .size(theme::ICON_BUTTON_SIZE, theme::ICON_BUTTON_SIZE)
         .radius(theme::ICON_BUTTON_SIZE * 0.5)
+        .hover_fill(theme::l2())
+        .press_scale(0.93)
+        .press_motion(theme::curve_press_down(), theme::spring_press_up())
         .center()
         .on_press(on_press)
         .child(icon(ico, color_hex, 16.0, scale))
@@ -436,12 +511,18 @@ pub fn ui_select_trigger<S: 'static>(
                 .min_w(0.0)
                 .a11y_hidden(),
         )
-        .child(icon(
-            IconName::ChevronDown,
-            theme::HEX_TEXT_MUTED,
-            14.0,
-            scale,
-        ));
+        .child(
+            el().size(14.0, 14.0)
+                .center()
+                .rotate(if open { PI } else { 0.0 })
+                .rotate_motion(theme::spring_ui())
+                .child(icon(
+                    IconName::ChevronDown,
+                    theme::HEX_TEXT_MUTED,
+                    14.0,
+                    scale,
+                )),
+        );
 
     el().key(key.into())
         .role("combobox")
@@ -450,7 +531,10 @@ pub fn ui_select_trigger<S: 'static>(
         .size(theme::SELECT_WIDTH, theme::CONTROL_HEIGHT)
         .radius(theme::RADIUS_CAPSULE)
         .fill(if open { theme::l3() } else { theme::l2() })
+        .hover_fill(theme::l3())
         .shadow(1.0, 2.0, theme::shadow_soft())
+        .press_scale(0.955)
+        .press_motion(theme::curve_press_down(), theme::spring_press_up())
         .on_press(on_toggle)
         .child(inner)
         .child(capsule_rim(
@@ -463,101 +547,190 @@ pub fn ui_select_trigger<S: 'static>(
         ))
 }
 
-/// Floating glass popup menu for `ui_select_trigger`.
+/// Anchored floating glass popup menu matching `UiSelect.qml` (`width = max(selectWidth, 232)`,
+/// right-aligned 8px below/above trigger, `check` mark on the picked item, hover highlight).
 pub fn ui_select_popup<S: 'static>(
     key: impl Into<String>,
+    trigger_key: &str,
     options: &[(String, String)],
     current_value: &str,
+    scale: f32,
     hair: f32,
     on_close: impl Fn(&mut S) + 'static,
     on_pick: impl Fn(&mut S, usize) + Clone + 'static,
 ) -> El {
-    let mut list = col().w(theme::SELECT_WIDTH).padding(6.0).gap(2.0);
+    let pop_w = theme::SELECT_WIDTH.max(232.0);
+    let mut list = col().w(pop_w).padding(5.0).gap(0.0);
     for (i, (val, lbl)) in options.iter().enumerate() {
         let active = val == current_value;
         let pick_cb = on_pick.clone();
         let mut item = row()
             .key(format!("opt-{i}"))
             .w_full()
-            .h(32.0)
-            .px(10.0)
-            .radius(13.0)
+            .h(theme::CONTROL_HEIGHT)
+            .px(12.0)
+            .gap(12.0)
+            .radius(theme::RADIUS_SELECT_ITEM)
+            .hover_fill(theme::select_hover_bg())
             .center_y()
             .on_press(move |st: &mut S| pick_cb(st, i))
             .child(
                 text(lbl.clone())
-                    .font(theme::font_body_medium())
-                    .color(if active {
-                        theme::text()
-                    } else {
-                        theme::text_muted()
-                    }),
+                    .font(theme::font_body())
+                    .color(theme::text())
+                    .grow(1.0)
+                    .min_w(0.0),
             );
         if active {
-            item = item.fill(theme::l2());
+            item = item.fill(theme::select_hover_bg()).child(icon(
+                IconName::Check,
+                theme::HEX_TEXT,
+                14.0,
+                scale,
+            ));
         }
         list = list.child(item);
     }
 
-    el().key(key.into())
-        .absolute(0.0, 0.0)
+    let popup_card = col()
+        .key(key.into())
+        .w(pop_w)
+        .radius(theme::RADIUS_POPUP)
+        .fill(theme::float_tint().alpha(0.98))
+        .border(hair, theme::rim_top())
+        .shadow(8.0, 18.0, theme::shadow_main())
+        .anchored(trigger_key, Side::Bottom, Align::End, 8.0)
+        .anchored_margin(18.0)
+        .anchored_fit(trigger_key, Side::Bottom, Align::End, 8.0)
+        .child(list);
+
+    el().absolute(0.0, 0.0)
         .w_full()
         .h_full()
         .on_press(on_close)
-        .child(
-            col()
-                .w(theme::SELECT_WIDTH)
-                .radius(theme::RADIUS_POPUP)
-                .fill(theme::float_tint().alpha(0.92))
-                .border(hair, theme::rim_top())
-                .shadow(8.0, 18.0, theme::shadow_main())
-                .child(list)
-                .absolute(0.0, 0.0),
-        )
+        .child(popup_card)
 }
 
-/// `UiSearch.qml` — exact 200x36 capsule with leading `search` icon (15px) and trailing `/` chip.
+/// `UiSearch.qml` — expanding capsule search (`200 -> 310` on focus/text), halo ring,
+/// rotating magnifying glass (`-8°`), `/` hint chip that becomes a clickable `×` clear button.
+#[allow(clippy::too_many_arguments)]
 pub fn ui_search<S: 'static>(
     key: impl Into<String>,
     edit: &TextEdit,
     placeholder: String,
+    focused: bool,
+    rest_width: f32,
+    expanded_width: f32,
+    shortcut_hint: &'static str,
     k: &Kit,
     scale: f32,
     hair: f32,
     on_edit: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static,
+    on_focus: impl Fn(&mut S, bool, &mut Tx) + 'static,
+    on_clear: impl Fn(&mut S) + 'static,
 ) -> El {
+    let has_text = !edit.text.is_empty();
+    let expanded = focused || has_text;
+    let w = if expanded { expanded_width } else { rest_width };
+    let key_str = key.into();
+
     let mut input_kit = k.clone();
     input_kit.c.bg_base = Color::TRANSPARENT;
     let input = TextInput::new(edit)
         .plain()
         .placeholder(placeholder)
         .on_edit(on_edit)
-        .build(&input_kit);
+        .build(&input_kit)
+        .on_focus_change(on_focus);
 
-    row()
-        .key(key.into())
-        .size(200.0, theme::FIELD_HEIGHT)
+    let show_chip = has_text || !shortcut_hint.is_empty();
+    let trail = if show_chip {
+        let mut chip = el()
+            .size(24.0, 24.0)
+            .radius(12.0)
+            .fill(theme::chip_bg())
+            .center();
+        if has_text {
+            chip = chip
+                .role("button")
+                .label("Limpar busca")
+                .focusable(true)
+                .hover_fill(theme::chip_bg_hover())
+                .on_press(on_clear)
+                .child(icon(IconName::Close, theme::HEX_TEXT_MUTED, 11.0, scale));
+        } else {
+            chip = chip.child(
+                text(shortcut_hint)
+                    .font(theme::font_caption())
+                    .color(theme::text_faint())
+                    .a11y_hidden(),
+            );
+        }
+        Some(chip)
+    } else {
+        None
+    };
+
+    let mut bar = row()
+        .key(key_str)
+        .size(w, theme::FIELD_HEIGHT)
         .pl(13.0)
-        .pr(6.0)
+        .pr(if show_chip { 6.0 } else { 13.0 })
         .gap(8.0)
         .radius(theme::FIELD_HEIGHT * 0.5)
-        .fill(theme::l2())
-        .border(hair, theme::rim_subtle())
-        .center_y()
-        .child(icon(IconName::Search, theme::HEX_TEXT_MUTED, 15.0, scale))
-        .child(el().grow(1.0).min_w(0.0).child(input))
-        .child(
-            el().size(24.0, 24.0)
-                .radius(12.0)
-                .fill(Color::WHITE.alpha(0.055))
-                .center()
-                .child(
-                    text("/")
-                        .font(theme::font_caption())
-                        .color(theme::text_faint())
-                        .a11y_hidden(),
-                ),
+        .fill(if focused {
+            theme::field_bg_hover()
+        } else {
+            theme::l2()
+        })
+        .hover_fill(theme::l3())
+        .border(
+            hair,
+            if focused {
+                theme::field_border_focus()
+            } else {
+                theme::rim_subtle()
+            },
         )
+        .reflow_motion(theme::spring_ui())
+        .center_y()
+        .child(
+            el().size(15.0, 15.0)
+                .center()
+                .rotate(if focused { -0.1396 } else { 0.0 })
+                .scale(if focused { 1.08 } else { 1.0 })
+                .rotate_motion(theme::spring_ui())
+                .scale_motion(theme::spring_ui())
+                .child(icon(
+                    IconName::Search,
+                    if focused {
+                        theme::HEX_TEXT
+                    } else {
+                        theme::HEX_TEXT_MUTED
+                    },
+                    15.0,
+                    scale,
+                )),
+        )
+        .child(el().grow(1.0).min_w(0.0).child(input));
+
+    if let Some(t) = trail {
+        bar = bar.child(t);
+    }
+
+    if focused {
+        el().size(w, theme::FIELD_HEIGHT)
+            .child(
+                el().absolute(-4.0, -4.0)
+                    .size(w + 8.0, theme::FIELD_HEIGHT + 8.0)
+                    .radius((theme::FIELD_HEIGHT + 8.0) * 0.5)
+                    .fill(theme::focus_halo())
+                    .a11y_hidden(),
+            )
+            .child(bar)
+    } else {
+        bar
+    }
 }
 
 /// `UiField.qml` (action variant) — exact 46px long capsule with embedded `main` button inside.
@@ -676,7 +849,10 @@ pub fn ui_shortcut_control<S: 'static>(
         .size(est_w, theme::CONTROL_HEIGHT)
         .radius(theme::RADIUS_CAPSULE)
         .fill(if recording { theme::l3() } else { theme::l2() })
+        .hover_fill(theme::l3())
         .shadow(1.0, 2.0, theme::shadow_soft())
+        .press_scale(0.955)
+        .press_motion(theme::curve_press_down(), theme::spring_press_up())
         .center()
         .on_press(on_press)
         .child(inner)
@@ -688,4 +864,214 @@ pub fn ui_shortcut_control<S: 'static>(
             0.06,
             scale,
         ))
+}
+
+/// Variant of `ui_button` whose press handler receives `&mut Tx` (e.g. shortcut inhibit control).
+pub fn ui_button_tx<S: 'static>(
+    key: impl Into<String>,
+    label: impl Into<String>,
+    variant: ButtonVariant,
+    enabled: bool,
+    scale: f32,
+    on_press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let label_str = label.into();
+    let (bg, fg, top_a, border_a, font) = match variant {
+        ButtonVariant::Soft => (
+            theme::l2(),
+            theme::text(),
+            0.14,
+            0.06,
+            theme::font_body_medium(),
+        ),
+        ButtonVariant::Main => (
+            theme::main_top(),
+            theme::main_text(),
+            0.22,
+            0.07,
+            theme::font_body_semibold(),
+        ),
+        ButtonVariant::Danger => (
+            theme::danger_bg(),
+            theme::danger_text(),
+            0.0,
+            0.35,
+            theme::font_body_medium(),
+        ),
+    };
+    let est_text_w = inter_text_width(&label_str, 13.0, variant == ButtonVariant::Main);
+    let btn_w = (est_text_w + 30.0).ceil();
+
+    let mut btn = el()
+        .key(key.into())
+        .role("button")
+        .label(label_str.clone())
+        .focusable(enabled)
+        .size(btn_w, theme::CONTROL_HEIGHT)
+        .radius(theme::RADIUS_CAPSULE)
+        .fill(if variant == ButtonVariant::Main {
+            Color::TRANSPARENT
+        } else {
+            bg
+        })
+        .shadow(
+            1.0,
+            2.0,
+            if variant == ButtonVariant::Main {
+                theme::shadow_main()
+            } else {
+                theme::shadow_soft()
+            },
+        )
+        .center();
+
+    if variant == ButtonVariant::Main {
+        btn = btn
+            .child(capsule_rim_with_grad(
+                btn_w,
+                theme::CONTROL_HEIGHT,
+                theme::RADIUS_CAPSULE,
+                top_a,
+                border_a,
+                true,
+                scale,
+            ))
+            .hover_fill(theme::main_hover_top().alpha(0.28));
+    } else if top_a > 0.0 {
+        btn = btn
+            .child(capsule_rim(
+                btn_w,
+                theme::CONTROL_HEIGHT,
+                theme::RADIUS_CAPSULE,
+                top_a,
+                border_a,
+                scale,
+            ))
+            .hover_fill(theme::l3());
+    } else {
+        btn = btn
+            .border(1.0 / scale.max(1.0), theme::danger_border())
+            .hover_fill(Color::srgb(0xe25446).alpha(0.24));
+    }
+    btn = btn.child(text(label_str).font(font).color(fg).a11y_hidden());
+    if enabled {
+        btn = btn
+            .press_scale(0.955)
+            .press_motion(theme::curve_press_down(), theme::spring_press_up())
+            .on_press(on_press);
+    } else {
+        btn = btn.opacity(0.45);
+    }
+    btn
+}
+
+/// Anchored floating glass shortcut recorder popover matching `ShortcutControl.qml`.
+#[allow(clippy::too_many_arguments)]
+pub fn ui_shortcut_popover<S: 'static>(
+    trigger_key: &str,
+    prompt_title: String,
+    waiting_label: String,
+    status_message: Option<String>,
+    status_is_error: bool,
+    captured_labels: &[String],
+    can_save: bool,
+    cancel_label: String,
+    save_label: String,
+    scale: f32,
+    hair: f32,
+    on_backdrop: impl Fn(&mut S, &mut Tx) + 'static,
+    on_cancel: impl Fn(&mut S, &mut Tx) + 'static,
+    on_save: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let pop_w = 280.0;
+    let well_border = if status_is_error && !captured_labels.is_empty() {
+        theme::danger_border()
+    } else {
+        Color::TRANSPARENT
+    };
+    let well_content = if captured_labels.is_empty() {
+        text(waiting_label)
+            .font(theme::font_body())
+            .color(theme::text_faint())
+    } else {
+        ui_keycaps(captured_labels, true)
+    };
+
+    let mut content = col()
+        .w(pop_w)
+        .padding(14.0)
+        .gap(10.0)
+        .child(
+            row().w_full().center().child(
+                text(prompt_title)
+                    .font(theme::font_body_semibold())
+                    .color(theme::text()),
+            ),
+        )
+        .child(
+            el().w_full()
+                .h(46.0)
+                .radius(theme::RADIUS_ROW)
+                .fill(theme::shadow_soft())
+                .border(hair, well_border)
+                .center()
+                .child(well_content),
+        );
+
+    if let Some(msg) = status_message {
+        content = content.child(
+            row()
+                .w_full()
+                .center()
+                .child(
+                    text(msg)
+                        .font(theme::font_small())
+                        .color(if status_is_error {
+                            theme::danger_text()
+                        } else {
+                            theme::text_muted()
+                        }),
+                ),
+        );
+    }
+
+    content = content.child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .center()
+            .child(ui_button_tx(
+                "shortcut-cancel",
+                cancel_label,
+                ButtonVariant::Soft,
+                true,
+                scale,
+                on_cancel,
+            ))
+            .child(ui_button_tx(
+                "shortcut-save",
+                save_label,
+                ButtonVariant::Main,
+                can_save,
+                scale,
+                on_save,
+            )),
+    );
+
+    let popover = col()
+        .key("shortcut-popover")
+        .w(pop_w)
+        .radius(theme::RADIUS_POPUP)
+        .fill(theme::float_tint().alpha(0.98))
+        .border(hair, theme::rim_top())
+        .shadow(10.0, 22.0, theme::shadow_main())
+        .anchored(trigger_key, Side::Bottom, Align::End, 8.0)
+        .anchored_margin(18.0)
+        .child(content);
+
+    el().absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .on_press(on_backdrop)
+        .child(popover)
 }

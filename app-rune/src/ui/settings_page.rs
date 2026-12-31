@@ -86,11 +86,17 @@ pub fn view(s: &AppState, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
     let shortcut_ctrl = ui_shortcut_control(
         "shortcut-control",
         &shortcut_labels,
-        s.recording_shortcut,
+        s.recording_shortcut && s.shortcut_anchor_key == "shortcut-control",
         scale,
         |st: &mut AppState, tx: &mut Tx| {
-            st.recording_shortcut = !st.recording_shortcut;
-            tx.set_inhibit_shortcuts(st.recording_shortcut);
+            let next = !st.recording_shortcut;
+            st.recording_shortcut = next;
+            st.shortcut_anchor_key = "shortcut-control".into();
+            st.captured_shortcut_keys.clear();
+            st.shortcut_validation_reason.clear();
+            st.settings_mic_menu_open = false;
+            st.settings_ret_menu_open = false;
+            tx.set_inhibit_shortcuts(next);
         },
     );
 
@@ -140,8 +146,10 @@ pub fn view(s: &AppState, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
         let values: Vec<String> = opts.iter().map(|(v, _)| v.clone()).collect();
         overlays.push(controls::ui_select_popup(
             "settings-mic-popup",
+            "settings-mic-select",
             &opts,
             &s.service.settings.microphone,
+            scale,
             hair,
             |st: &mut AppState| st.settings_mic_menu_open = false,
             move |st: &mut AppState, idx| {
@@ -161,8 +169,10 @@ pub fn view(s: &AppState, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
             .collect();
         overlays.push(controls::ui_select_popup(
             "settings-ret-popup",
+            "retention-select",
             &opts,
             current_ret_key,
+            scale,
             hair,
             |st: &mut AppState| st.settings_ret_menu_open = false,
             |st: &mut AppState, idx| {

@@ -43,19 +43,29 @@ pub struct AppState {
 
     // UI transient state
     pub search_query: TextEdit,
+    pub search_focused: bool,
     pub expanded_history_key: Option<String>,
     pub word_input: TextEdit,
     pub heard_input: TextEdit,
     pub editing_word_index: Option<usize>,
     pub model_target_input: TextEdit,
+    pub model_name_input: TextEdit,
+    pub model_field_input: TextEdit,
+    pub model_key_input: TextEdit,
     pub copied_agent_prompt: bool,
     pub formats_open: bool,
+    pub tinyasr_languages_open: bool,
+    pub tinyasr_lang_filter: TextEdit,
+    pub tinyasr_filter_focused: bool,
     pub mic_open: SelectState,
     pub retention_open: SelectState,
     pub settings_mic_menu_open: bool,
     pub settings_ret_menu_open: bool,
     pub home_mic_menu_open: bool,
     pub recording_shortcut: bool,
+    pub shortcut_anchor_key: String,
+    pub captured_shortcut_keys: Vec<String>,
+    pub shortcut_validation_reason: String,
     pub confirm_clear_history: bool,
     pub pending_retention: Option<(String, usize)>,
 }
@@ -81,19 +91,29 @@ impl AppState {
             logo: load_logo(),
             now_ms: now_epoch_ms(),
             search_query: TextEdit::default(),
+            search_focused: false,
             expanded_history_key: None,
             word_input: TextEdit::default(),
             heard_input: TextEdit::default(),
             editing_word_index: None,
             model_target_input: TextEdit::default(),
+            model_name_input: TextEdit::default(),
+            model_field_input: TextEdit::default(),
+            model_key_input: TextEdit::default(),
             copied_agent_prompt: false,
             formats_open: false,
+            tinyasr_languages_open: false,
+            tinyasr_lang_filter: TextEdit::default(),
+            tinyasr_filter_focused: false,
             mic_open: SelectState::default(),
             retention_open: SelectState::default(),
             settings_mic_menu_open: false,
             settings_ret_menu_open: false,
             home_mic_menu_open: false,
             recording_shortcut: false,
+            shortcut_anchor_key: "shortcut-control".into(),
+            captured_shortcut_keys: Vec::new(),
+            shortcut_validation_reason: String::new(),
             confirm_clear_history: false,
             pending_retention: None,
         }
@@ -101,6 +121,10 @@ impl AppState {
 
     /// Rich deterministic sample dataset for side-by-side headless comparison with Qt screenshots.
     pub fn new_demo(initial_page: Page) -> Self {
+        Self::new_demo_with_options(initial_page, true)
+    }
+
+    pub fn new_demo_with_options(initial_page: Page, include_extra_model: bool) -> Self {
         let now_ms = 1_798_750_000_000i64; // 2026-12-31
         let temp =
             std::env::temp_dir().join(format!("openditando-rune-demo-{}", std::process::id()));
@@ -182,13 +206,17 @@ impl AppState {
                 heard: vec!["fair velho garp".into()],
             },
         ];
-        service.models = vec![ModelInfo {
-            id: "whisper-base".into(),
-            name: "Whisper Base Q8_0".into(),
-            local: true,
-            detail: "85 MB · Offline".into(),
-            kind: "file".into(),
-        }];
+        service.models = if include_extra_model {
+            vec![ModelInfo {
+                id: "whisper-base".into(),
+                name: "Whisper Base Q8_0".into(),
+                local: true,
+                detail: "85 MB · Offline".into(),
+                kind: "file".into(),
+            }]
+        } else {
+            Vec::new()
+        };
 
         Self {
             page: initial_page,
@@ -197,19 +225,29 @@ impl AppState {
             logo: load_logo(),
             now_ms,
             search_query: TextEdit::default(),
+            search_focused: false,
             expanded_history_key: None,
             word_input: TextEdit::default(),
             heard_input: TextEdit::default(),
             editing_word_index: None,
             model_target_input: TextEdit::default(),
+            model_name_input: TextEdit::default(),
+            model_field_input: TextEdit::default(),
+            model_key_input: TextEdit::default(),
             copied_agent_prompt: false,
             formats_open: false,
+            tinyasr_languages_open: false,
+            tinyasr_lang_filter: TextEdit::default(),
+            tinyasr_filter_focused: false,
             mic_open: SelectState::default(),
             retention_open: SelectState::default(),
             settings_mic_menu_open: false,
             settings_ret_menu_open: false,
             home_mic_menu_open: false,
             recording_shortcut: false,
+            shortcut_anchor_key: "shortcut-control".into(),
+            captured_shortcut_keys: Vec::new(),
+            shortcut_validation_reason: String::new(),
             confirm_clear_history: false,
             pending_retention: None,
         }
@@ -280,6 +318,27 @@ fn nav_item(
         r = r.fill(theme::l2()).border(hair, theme::rim_subtle());
     }
     r
+}
+
+fn rune_key_to_shortcut_name(key: &Key) -> Option<String> {
+    match key {
+        Key::Text(s) if s == " " => Some("SPACE".into()),
+        Key::Text(s) if !s.is_empty() => Some(s.to_uppercase()),
+        Key::Enter => Some("RETURN".into()),
+        Key::Tab => Some("TAB".into()),
+        Key::Backspace => Some("BACKSPACE".into()),
+        Key::Delete => Some("DELETE".into()),
+        Key::Left => Some("LEFT".into()),
+        Key::Right => Some("RIGHT".into()),
+        Key::Up => Some("UP".into()),
+        Key::Down => Some("DOWN".into()),
+        Key::Home => Some("HOME".into()),
+        Key::End => Some("END".into()),
+        Key::PageUp => Some("PAGEUP".into()),
+        Key::PageDown => Some("PAGEDOWN".into()),
+        Key::Function(n) => Some(format!("F{n}")),
+        _ => None,
+    }
 }
 
 pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
@@ -366,19 +425,109 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .clip_rounded(14.0)
         .child(page_el);
 
+    if s.recording_shortcut {
+        let t = |key: &str| s.tr.t(key);
+        let captured_labels: Vec<String> = s
+            .captured_shortcut_keys
+            .iter()
+            .map(|k| crate::logic::format_shortcut_key(k, &t))
+            .collect();
+        let status_msg = match s.shortcut_validation_reason.as_str() {
+            "incomplete" | "need-key" => None,
+            "needModifier" | "need-mod" => Some(t("shortcutNeedMod")),
+            "shift-letter" => Some(t("shortcutShiftLetter")),
+            _ => None,
+        };
+        let can_save =
+            !s.captured_shortcut_keys.is_empty() && s.shortcut_validation_reason.is_empty();
+        let anchor = if s.shortcut_anchor_key.is_empty() {
+            "shortcut-control"
+        } else {
+            s.shortcut_anchor_key.as_str()
+        };
+        overlays.push(crate::ui::controls::ui_shortcut_popover(
+            anchor,
+            t("shortcutPrompt"),
+            t("shortcutWaiting"),
+            status_msg,
+            !s.shortcut_validation_reason.is_empty(),
+            &captured_labels,
+            can_save,
+            t("cancel"),
+            t("form.change"),
+            scale,
+            hair,
+            |st: &mut AppState, tx: &mut Tx| {
+                st.recording_shortcut = false;
+                st.captured_shortcut_keys.clear();
+                st.shortcut_validation_reason.clear();
+                tx.set_inhibit_shortcuts(false);
+            },
+            |st: &mut AppState, tx: &mut Tx| {
+                st.recording_shortcut = false;
+                st.captured_shortcut_keys.clear();
+                st.shortcut_validation_reason.clear();
+                tx.set_inhibit_shortcuts(false);
+            },
+            |st: &mut AppState, tx: &mut Tx| {
+                if st
+                    .service
+                    .set_shortcut_keys(st.captured_shortcut_keys.clone())
+                    .is_ok()
+                {
+                    st.recording_shortcut = false;
+                    st.captured_shortcut_keys.clear();
+                    st.shortcut_validation_reason.clear();
+                    tx.set_inhibit_shortcuts(false);
+                }
+            },
+        ));
+    }
+
     let root_body = row()
         .key("root")
         .w_full()
         .h_full()
         .fill(theme::bg())
         .on_key(|st: &mut AppState, ev: &KeyEvent, tx: &mut Tx| {
-            if st.recording_shortcut && ev.key == Key::Escape {
-                st.recording_shortcut = false;
-                tx.set_inhibit_shortcuts(false);
-                true
-            } else {
-                false
+            if !st.recording_shortcut {
+                return false;
             }
+            if ev.key == Key::Escape {
+                st.recording_shortcut = false;
+                st.captured_shortcut_keys.clear();
+                st.shortcut_validation_reason.clear();
+                tx.set_inhibit_shortcuts(false);
+                return true;
+            }
+            let mut mods = Vec::new();
+            if ev.mods.logo {
+                mods.push("SUPER".to_owned());
+            }
+            if ev.mods.ctrl {
+                mods.push("CTRL".to_owned());
+            }
+            if ev.mods.alt {
+                mods.push("ALT".to_owned());
+            }
+            if ev.mods.shift {
+                mods.push("SHIFT".to_owned());
+            }
+            if let Some(main_key) = rune_key_to_shortcut_name(&ev.key) {
+                mods.push(main_key);
+                let check = crate::logic::validate_shortcut_keys(&mods);
+                if check.ok {
+                    st.captured_shortcut_keys = check.keys;
+                    st.shortcut_validation_reason.clear();
+                } else {
+                    st.captured_shortcut_keys = mods;
+                    st.shortcut_validation_reason = check.error.to_owned();
+                }
+            } else if !mods.is_empty() {
+                st.captured_shortcut_keys = mods;
+                st.shortcut_validation_reason = "incomplete".into();
+            }
+            true
         })
         .child(sidebar)
         .child(main_panel);
