@@ -49,6 +49,7 @@ pub struct AppState {
     pub editing_word_index: Option<usize>,
     pub model_target_input: TextEdit,
     pub copied_agent_prompt: bool,
+    pub formats_open: bool,
     pub mic_open: SelectState,
     pub retention_open: SelectState,
     pub settings_mic_menu_open: bool,
@@ -86,6 +87,7 @@ impl AppState {
             editing_word_index: None,
             model_target_input: TextEdit::default(),
             copied_agent_prompt: false,
+            formats_open: false,
             mic_open: SelectState::default(),
             retention_open: SelectState::default(),
             settings_mic_menu_open: false,
@@ -201,6 +203,7 @@ impl AppState {
             editing_word_index: None,
             model_target_input: TextEdit::default(),
             copied_agent_prompt: false,
+            formats_open: false,
             mic_open: SelectState::default(),
             retention_open: SelectState::default(),
             settings_mic_menu_open: false,
@@ -346,13 +349,14 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 
     let page_el = match s.page {
         Page::Home => home_page::view(s, &k, scale, hair, &mut overlays).key("page-home"),
-        Page::Words => words_page::view(s, &k, hair).key("page-words"),
-        Page::Models => models_page::view(s, &k, hair).key("page-models"),
+        Page::Words => words_page::view(s, &k, scale, hair).key("page-words"),
+        Page::Models => models_page::view(s, &k, scale, hair).key("page-models"),
         Page::Settings => settings_page::view(s, scale, hair, &mut overlays).key("page-settings"),
     };
 
     let main_panel = col()
         .grow(1.0)
+        .min_w(0.0)
         .h_full()
         .my(8.0)
         .mr(8.0)

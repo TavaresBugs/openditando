@@ -1,5 +1,5 @@
 //! High-fidelity port of `app/ui/SettingsPage.qml` using exact OpenDitando controls
-//! (`controls.rs` + `icons.rs`) — zero generic widget placeholders.
+//! (`controls.rs` + `icons.rs`) — matched to Qt vertical rhythm (`58px` rows, curved capsule rims).
 
 use rune::{El, ScrollSpec, Tx, col, el, row, text};
 
@@ -48,6 +48,7 @@ pub fn view(s: &AppState, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
         "position-segmented",
         &[("top", t("top")), ("bottom", t("bottom"))],
         pos_idx,
+        scale,
         hair,
         |st: &mut AppState, idx| {
             let edge = if idx == 0 { "top" } else { "bottom" };
@@ -69,7 +70,6 @@ pub fn view(s: &AppState, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
         Some(IconName::Mic),
         s.settings_mic_menu_open,
         scale,
-        hair,
         |st: &mut AppState| {
             st.settings_mic_menu_open = !st.settings_mic_menu_open;
             st.settings_ret_menu_open = false;
@@ -88,7 +88,6 @@ pub fn view(s: &AppState, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
         &shortcut_labels,
         s.recording_shortcut,
         scale,
-        hair,
         |st: &mut AppState, tx: &mut Tx| {
             st.recording_shortcut = !st.recording_shortcut;
             tx.set_inhibit_shortcuts(st.recording_shortcut);
@@ -115,7 +114,6 @@ pub fn view(s: &AppState, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
         None,
         s.settings_ret_menu_open,
         scale,
-        hair,
         |st: &mut AppState| {
             st.settings_ret_menu_open = !st.settings_ret_menu_open;
             st.settings_mic_menu_open = false;
@@ -128,7 +126,7 @@ pub fn view(s: &AppState, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
         t("clearHistory"),
         ButtonVariant::Soft,
         can_clear,
-        hair,
+        scale,
         |st: &mut AppState| {
             st.confirm_clear_history = true;
         },
@@ -221,7 +219,7 @@ pub fn view(s: &AppState, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
                                 t("cancel"),
                                 ButtonVariant::Soft,
                                 true,
-                                hair,
+                                scale,
                                 |st: &mut AppState| st.confirm_clear_history = false,
                             ))
                             .child(ui_button(
@@ -229,7 +227,7 @@ pub fn view(s: &AppState, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
                                 t("clearHistory"),
                                 ButtonVariant::Danger,
                                 true,
-                                hair,
+                                scale,
                                 |st: &mut AppState| {
                                     let _ = st.service.clear_history();
                                     st.confirm_clear_history = false;
@@ -283,7 +281,7 @@ pub fn view(s: &AppState, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
                                 t("cancel"),
                                 ButtonVariant::Soft,
                                 true,
-                                hair,
+                                scale,
                                 |st: &mut AppState| st.pending_retention = None,
                             ))
                             .child(ui_button(
@@ -291,7 +289,7 @@ pub fn view(s: &AppState, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
                                 t("retentionConfirmAction"),
                                 ButtonVariant::Danger,
                                 true,
-                                hair,
+                                scale,
                                 move |st: &mut AppState| {
                                     let _ = st.service.apply_retention(&target_clone, st.now_ms);
                                     st.pending_retention = None;

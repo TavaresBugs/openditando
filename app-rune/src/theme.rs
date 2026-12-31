@@ -133,6 +133,8 @@ pub fn float_tint() -> Color {
 pub const CONTROL_HEIGHT: f32 = 34.0;
 pub const CONTROL_HEIGHT_COMPACT: f32 = 30.0;
 pub const ICON_BUTTON_SIZE: f32 = 32.0;
+pub const FIELD_HEIGHT: f32 = 36.0;
+pub const FIELD_ACTION_HEIGHT: f32 = 46.0;
 pub const ROW_PAD_X: f32 = 16.0;
 pub const SELECT_WIDTH: f32 = 210.0;
 pub const SIDEBAR_WIDTH: f32 = 188.0;
@@ -142,6 +144,7 @@ pub const RADIUS_PANEL: f32 = 12.0;
 pub const RADIUS_SMALL: f32 = 12.0;
 pub const RADIUS_CAPSULE: f32 = 17.0;
 pub const RADIUS_POPUP: f32 = 18.0;
+pub const RADIUS_FIELD: f32 = 23.0;
 pub const RADIUS_CHIP: f32 = 7.0;
 pub const RADIUS_CHIP_LARGE: f32 = 9.0;
 pub const RADIUS_SEGMENT: f32 = 14.0;
@@ -175,7 +178,7 @@ pub fn font_heading() -> TextStyle {
     TextStyle::new(21.0, 600.0)
 }
 pub fn font_hero() -> TextStyle {
-    TextStyle::new(32.0, 600.0)
+    TextStyle::new(32.0, 600.0).tracking(-1.1)
 }
 
 // Backwards-compatible aliases used by pages not yet upgraded to controls.rs

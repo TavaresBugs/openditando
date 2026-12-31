@@ -1,14 +1,16 @@
-//! High-fidelity port of `app/ui/HomePage.qml` using exact OpenDitando controls
-//! (`controls.rs` + `icons.rs`) matching `home.png` from the Qt original.
+//! High-fidelity port of `app/ui/HomePage.qml` using full-width `Heatmap`,
+//! capsule `UiSearch`, curved SDF capsule rims, and exact Qt spacing.
 
 use rune::{El, ScrollSpec, Tx, col, el, row, text};
-use rune_kit::{Kit, TextInput};
+use rune_kit::Kit;
 
 use crate::app::AppState;
 use crate::logic::{self, FlatHistoryRow};
 use crate::theme;
 use crate::ui::components;
-use crate::ui::controls::{self, ButtonVariant, ui_button, ui_select_trigger, ui_shortcut_control};
+use crate::ui::controls::{
+    self, ButtonVariant, ui_button, ui_search, ui_select_trigger, ui_shortcut_control,
+};
 use crate::ui::icons::IconName;
 
 pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
@@ -42,7 +44,6 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32, overlays: &mut Vec<El>
         &shortcut_labels,
         false,
         scale,
-        hair,
         |st: &mut AppState, tx: &mut Tx| {
             st.page = crate::app::Page::Settings;
             st.recording_shortcut = true;
@@ -64,7 +65,6 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32, overlays: &mut Vec<El>
         Some(IconName::Mic),
         s.home_mic_menu_open,
         scale,
-        hair,
         |st: &mut AppState| {
             st.home_mic_menu_open = !st.home_mic_menu_open;
         },
@@ -120,24 +120,34 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32, overlays: &mut Vec<El>
                 .child(mic_select),
         );
 
-    let search = TextInput::new(&s.search_query)
-        .placeholder(t("searchPlaceholder"))
-        .on_edit(|st: &mut AppState| &mut st.search_query)
-        .build(k);
+    let search = ui_search(
+        "home-search",
+        &s.search_query,
+        t("searchPlaceholder"),
+        k,
+        scale,
+        hair,
+        |st: &mut AppState| &mut st.search_query,
+    );
 
     let (flat_rows, _) =
         logic::flatten_history(&s.service.history, &s.search_query.text, s.now_ms, &t);
+
+    // Panel width = 940 - sidebar(188) - rightMargin(8) - padX(32*2) = 680px.
+    let heatmap_w = (940.0 - theme::SIDEBAR_WIDTH - 8.0 - 64.0).max(240.0);
 
     let mut content = col()
         .w_full()
         .px(32.0)
         .py(28.0)
-        .gap(20.0)
         .child(hero)
-        .child(components::heatmap_view(&heatmap, hair))
+        .child(el().h(24.0))
+        .child(components::heatmap_view(&heatmap, heatmap_w))
+        .child(el().h(30.0))
         .child(
             row()
                 .w_full()
+                .h(36.0)
                 .center_y()
                 .gap(12.0)
                 .child(
@@ -146,8 +156,9 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32, overlays: &mut Vec<El>
                         .color(theme::text()),
                 )
                 .child(el().grow(1.0))
-                .child(el().w(200.0).child(search)),
-        );
+                .child(search),
+        )
+        .child(el().h(12.0));
 
     if flat_rows.is_empty() {
         let msg = if s.service.history.is_empty() {
@@ -218,7 +229,7 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32, overlays: &mut Vec<El>
                                     t("copy"),
                                     ButtonVariant::Soft,
                                     true,
-                                    hair,
+                                    scale,
                                     move |_st: &mut AppState| {
                                         crate::platform::desktop::copy_to_clipboard(&copy_text);
                                     },
@@ -228,7 +239,7 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32, overlays: &mut Vec<El>
                                     t("confirmDelete"),
                                     ButtonVariant::Danger,
                                     true,
-                                    hair,
+                                    scale,
                                     move |st: &mut AppState| {
                                         let _ = st.service.remove_history_entry(index);
                                     },
