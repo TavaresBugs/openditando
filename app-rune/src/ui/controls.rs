@@ -137,7 +137,7 @@ pub fn ui_segmented<S: 'static>(
     on_pick: impl Fn(&mut S, usize) + Clone + 'static,
 ) -> El {
     let pad = 3.0f32;
-    let seg_w = 88.0f32;
+    let seg_w = 90.0f32;
     let total_w = options.len() as f32 * seg_w + pad * 2.0;
     let h = theme::CONTROL_HEIGHT;
 

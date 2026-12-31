@@ -2,7 +2,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rune::{Cx, El, Key, KeyEvent, Pixels, SvgRasterOptions, TextEdit, Tx, col, el, row, text};
+use rune::{Cx, El, Key, KeyEvent, Pixels, TextEdit, Tx, col, el, row, text};
 use rune_kit::SelectState;
 
 use crate::logic::{DayStats, HistoryEntry, WordEntry};
@@ -10,6 +10,7 @@ use crate::platform::i18n::Translator;
 use crate::platform::microphones::Microphone;
 use crate::service::{AppService, DataPaths, ModelInfo};
 use crate::theme;
+use crate::ui::brand_logo::{brand_logo, load_brand_logo};
 use crate::ui::icons::{IconName, icon};
 use crate::ui::{home_page, models_page, settings_page, words_page};
 
@@ -59,12 +60,8 @@ pub struct AppState {
 }
 
 fn load_logo() -> Pixels {
-    let px = Pixels::new();
-    let svg = include_bytes!("../../app/share/openditando.svg");
-    if let Ok((w, h, rgba)) = rune::svg_rgba_with_options(svg, &SvgRasterOptions::new(96)) {
-        px.replace(w, h, rgba);
-    }
-    px
+    // Transparent in-app mark matching `app/ui/BrandLogo.qml` (NOT the launcher square icon).
+    load_brand_logo(theme::HEX_TEXT, theme::HEX_ACCENT, false, 96)
 }
 
 fn now_epoch_ms() -> i64 {
@@ -302,7 +299,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 .mb(16.0)
                 .gap(10.0)
                 .center_y()
-                .child(el().size(24.0, 24.0).pixels(&s.logo))
+                .child(brand_logo(&s.logo, 24.0, s.service.settings.on))
                 .child(
                     text("OpenDitando")
                         .font(theme::font_subtitle())

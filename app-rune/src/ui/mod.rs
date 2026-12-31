@@ -1,3 +1,4 @@
+pub mod brand_logo;
 pub mod components;
 pub mod controls;
 pub mod home_page;
