@@ -74,7 +74,8 @@ pub fn view(s: &AppState, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
         Some(IconName::Mic),
         s.settings_mic_menu_open,
         scale,
-        |st: &mut AppState| {
+        |st: &mut AppState, tx: &mut Tx| {
+            tx.instant();
             st.settings_mic_menu_open = !st.settings_mic_menu_open;
             st.settings_ret_menu_open = false;
         },
@@ -127,7 +128,8 @@ pub fn view(s: &AppState, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
         None,
         s.settings_ret_menu_open,
         scale,
-        |st: &mut AppState| {
+        |st: &mut AppState, tx: &mut Tx| {
+            tx.instant();
             st.settings_ret_menu_open = !st.settings_ret_menu_open;
             st.settings_mic_menu_open = false;
         },

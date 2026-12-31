@@ -25,25 +25,22 @@ pub fn glass_layer(kind: u32, _data: [f32; 4], shape: Shape, t: f32) -> Option<F
             veil: 0.18,
             ..Default::default()
         }),
-        // Tuned directly against `app/ui/UiGlass.qml` + `distort.wgsl`:
-        // - `rgb(0x26262a)` decodes sRGB -> linear (fixes washed-out gray tint)
-        // - `veil: 0.72` matches Qt's `tintAlpha: 0.72` dark frosted body
-        // - `rim: 0.06` matches Qt's soft top specular (was `0.90` = blazing neon white!)
-        // - `dispersion: 0.0` & `magnification: 1.0` remove bubble warp & rainbow edge
-        // - `light_angle: -PI/2` lights straight from top like Qt's `vec2(0, -1)`
+        // `Fx::lens` provides the real GPU Vulkan frosted backdrop blur + drop shadow.
+        // The optical rim (outer dark hairline + Fresnel top/bottom specular + 6px inner bevel)
+        // is drawn verbatim by `controls::liquid_glass_rim` matching `app/ui/shaders/liquid_glass.frag`.
         FX_LENS_FROST => Fx::lens(LensParams {
             bevel: 4.0,
-            depth: 1.5,
+            depth: 1.0,
             dispersion: 0.0,
             magnification: 1.0,
-            frost: 0.90,
-            frost_sigma: 14.0,
-            rim: 0.055,
+            frost: 0.92,
+            frost_sigma: 15.0,
+            rim: 0.0,
             light_angle: -std::f32::consts::FRAC_PI_2,
-            shadow: 0.42,
+            shadow: 0.46,
             tint: rgb(0x26262a),
             tint_amount: 0.0,
-            veil: 0.74,
+            veil: 0.72,
             ..Default::default()
         }),
         FX_LENS_TIP => Fx::lens(LensParams {
@@ -113,13 +110,6 @@ impl<S: 'static> Compositor<S> for GlassCompositor {
             }
         }
 
-        if layers.is_empty() {
-            let clear = f.rt.clear_color();
-            f.prepare_ui();
-            f.ui.draw(f.encoder, f.target, clear);
-            return;
-        }
-
         let device_key = f.device_key();
         if self
             .fx
@@ -128,12 +118,14 @@ impl<S: 'static> Compositor<S> for GlassCompositor {
         {
             self.fx = None;
             let cache = f.pipeline_cache();
-            let fx = FxRenderer::with_pipeline_cache(
+            let mut fx = FxRenderer::with_pipeline_cache(
                 device,
                 f.format,
                 FxOptions { dither: true },
                 cache.as_ref(),
             );
+            fx.add_format(device, f.ui.layer_format());
+            fx.set_srgb_blend(f.srgb_blend());
             self.fx = Some(FxCache {
                 device_key,
                 format: f.format,
@@ -141,6 +133,14 @@ impl<S: 'static> Compositor<S> for GlassCompositor {
                 compiled_pipelines: 0,
             });
         }
+
+        if layers.is_empty() {
+            let clear = f.rt.clear_color();
+            f.prepare_ui();
+            f.ui.draw(f.encoder, f.target, clear);
+            return;
+        }
+
         let entry = self.fx.as_mut().unwrap();
         let fx = &mut entry.fx;
         fx.add_format(device, f.ui.layer_format());

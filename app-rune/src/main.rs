@@ -110,6 +110,9 @@ fn main() {
                 *s = AppState::new_demo_with_options(Page::Settings, false);
                 s.settings_mic_menu_open = true;
             }),
+            ("select_long_mics", |s| {
+                *s = AppState::new_demo_long_mics(true);
+            }),
             ("search_focus", |s| {
                 *s = AppState::new_demo_with_options(Page::Home, false);
                 s.search_focused = true;

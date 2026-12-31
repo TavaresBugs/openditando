@@ -177,13 +177,17 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32) -> El {
                 let mut text_col = col().grow(1.0).min_w(0.0).gap(1.0).child(
                     text(&entry.word)
                         .font(theme::font_body_medium())
-                        .color(theme::text()),
+                        .color(theme::text())
+                        .max_lines(1)
+                        .ellipsis("…"),
                 );
                 if let Some(hl) = heard_line {
                     text_col = text_col.child(
                         text(hl)
                             .font(theme::font_small())
-                            .color(theme::text_muted()),
+                            .color(theme::text_muted())
+                            .max_lines(1)
+                            .ellipsis("…"),
                     );
                 }
 

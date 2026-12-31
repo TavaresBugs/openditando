@@ -74,6 +74,7 @@ pub struct AppState {
     pub search_focused: bool,
     pub heatmap_width: f32,
     pub hovered_heatmap_idx: Option<usize>,
+    pub last_heatmap_idx: Option<usize>,
     pub expanded_history_key: Option<String>,
     pub word_input: TextEdit,
     pub heard_input: TextEdit,
@@ -155,6 +156,7 @@ impl AppState {
             search_focused: false,
             heatmap_width: 680.0,
             hovered_heatmap_idx: None,
+            last_heatmap_idx: None,
             expanded_history_key: None,
             word_input: TextEdit::default(),
             heard_input: TextEdit::default(),
@@ -316,6 +318,23 @@ impl AppState {
             now_ms,
             true,
         )
+    }
+
+    pub fn new_demo_long_mics(open_popup: bool) -> Self {
+        let mut s = Self::new_demo_with_options(Page::Settings, false);
+        s.service.microphones = vec![
+            Microphone {
+                name: "headset_mono".into(),
+                description: "500 Series Chipset Family HD Audio Headset Mono Microphone".into(),
+            },
+            Microphone {
+                name: "digital_mic".into(),
+                description: "500 Series Chipset Family HD Audio Digital Microphone".into(),
+            },
+        ];
+        s.service.settings.microphone = "headset_mono".into();
+        s.settings_mic_menu_open = open_popup;
+        s
     }
 
     pub fn new_demo_first_use() -> Self {
@@ -1006,5 +1025,12 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .child(sidebar)
         .child(main_panel);
 
-    rune_kit::root(root_body, overlays)
+    // Plain stack (instead of `rune_kit::root`) so floating glass overlays mount directly at
+    // `opacity: 1.0` without an isolated enter-fade wrapper that starves `effect_backdrop(true)`
+    // and causes text behind the popup to bleed through before snapping to glass.
+    let mut shell = el().key("app-shell").w_full().h_full().child(root_body);
+    for ov in overlays {
+        shell = shell.child(ov);
+    }
+    shell
 }

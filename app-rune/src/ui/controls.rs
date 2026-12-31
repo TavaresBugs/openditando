@@ -29,7 +29,7 @@ use crate::theme;
 use crate::ui::icons::{IconName, icon};
 
 thread_local! {
-    static RIM_CACHE: RefCell<HashMap<(u32, u32, u32, u32, u32, bool), Pixels>> = RefCell::new(HashMap::new());
+    static RIM_CACHE: RefCell<HashMap<(u32, u32, u32, u32, u32, u8), Pixels>> = RefCell::new(HashMap::new());
     static SPOTLIGHT_PX: RefCell<Option<Pixels>> = const { RefCell::new(None) };
 }
 
@@ -90,31 +90,141 @@ pub fn radial_light_slot(active: Option<(f32, f32)>, radius: f32, scale: f32) ->
 }
 
 /// Real Liquid Glass background layer (`UiGlass.qml` -> `GlassCompositor` `Fx::lens`).
-/// Adds `continuous_corners()` (squircle curvature) and a soft top-edge sheen matching Qt.
+/// `effect_applies_opacity(true)` prevents accidental layer isolation during transitions.
 pub fn ui_glass_backdrop(mark: u32, radius: f32, hair: f32) -> El {
-    el().absolute(0.0, 0.0)
+    el().key("glass-bg")
+        .absolute(0.0, 0.0)
         .w_full()
         .h_full()
         .radius(radius)
         .continuous_corners()
         .effect(mark)
         .effect_backdrop(true)
-        .effect_fallback(theme::float_tint().alpha(0.92))
+        .effect_applies_opacity(true)
+        .effect_fallback(theme::float_tint().alpha(0.78))
         .effect_fallback_border(hair, theme::rim_subtle())
-        .border(hair, Color::WHITE.alpha(0.065))
-        .child(
-            el().absolute(0.0, 0.0)
-                .w_full()
-                .h(hair)
-                .px(radius * 0.65)
-                .a11y_hidden()
-                .child(
-                    el().w_full()
-                        .h(hair)
-                        .fill(Color::WHITE.alpha(0.11))
-                        .a11y_hidden(),
-                ),
-        )
+        .a11y_hidden()
+}
+
+/// Verbatim optical rim matching `app/ui/shaders/liquid_glass.frag` (`faceFinish` + `faceHairline`):
+/// - Dark 1px outer hairline (`#000` 42%) giving dark glass physical thickness
+/// - Subtle 6px inner top/bottom bevel sheen
+/// - Crisp 1px Fresnel rim peaking at top (`0.26`) and bottom counter-reflection (`0.14`),
+///   softening cleanly to `0.06` along sides.
+pub fn liquid_glass_rim(width: f32, height: f32, radius: f32, scale: f32) -> El {
+    let w = width.max(4.0).round() as u32;
+    let h = height.max(4.0).round() as u32;
+    let r_x10 = (radius.min(height * 0.5) * 10.0).round() as u32;
+    let key = (w, h, r_x10, 26, 6, 3u8);
+
+    let px = RIM_CACHE.with(|cache| {
+        if let Some(found) = cache.borrow().get(&key) {
+            return found.clone();
+        }
+        let sc = scale.max(1.0);
+        let rw = (w as f32 * sc).round() as u32;
+        let rh = (h as f32 * sc).round() as u32;
+        let r = radius.min(height * 0.5);
+        let iw = (w as f32 - 2.0).max(1.0);
+        let ih = (h as f32 - 2.0).max(1.0);
+        let ir = (r - 1.0).max(1.0);
+        let ow = (w as f32 - 1.0).max(1.0);
+        let oh = (h as f32 - 1.0).max(1.0);
+        let or = (r - 0.5).max(1.0);
+        let svg = format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 {w} {h}' width='{rw}' height='{rh}' fill='none'>\
+             <defs>\
+               <linearGradient id='lgr' x1='0' y1='0' x2='0' y2='1'>\
+                 <stop offset='0%' stop-color='#ffffff' stop-opacity='0.28'/>\
+                 <stop offset='18%' stop-color='#ffffff' stop-opacity='0.10'/>\
+                 <stop offset='50%' stop-color='#ffffff' stop-opacity='0.055'/>\
+                 <stop offset='82%' stop-color='#ffffff' stop-opacity='0.09'/>\
+                 <stop offset='100%' stop-color='#ffffff' stop-opacity='0.16'/>\
+               </linearGradient>\
+               <linearGradient id='lgb' x1='0' y1='0' x2='0' y2='1'>\
+                 <stop offset='0%' stop-color='#ffffff' stop-opacity='0.065'/>\
+                 <stop offset='14%' stop-color='#ffffff' stop-opacity='0'/>\
+                 <stop offset='88%' stop-color='#000000' stop-opacity='0'/>\
+                 <stop offset='100%' stop-color='#000000' stop-opacity='0.14'/>\
+               </linearGradient>\
+             </defs>\
+             <rect x='1.5' y='1.5' width='{bw:.2}' height='{bh:.2}' rx='{br:.2}' fill='url(#lgb)'/>\
+             <rect x='0.5' y='0.5' width='{ow:.2}' height='{oh:.2}' rx='{or:.2}' stroke='#000000' stroke-opacity='0.44' stroke-width='1'/>\
+             <rect x='1.5' y='1.5' width='{iw:.2}' height='{ih:.2}' rx='{ir:.2}' stroke='url(#lgr)' stroke-width='1'/>\
+             </svg>",
+            bw = (w as f32 - 3.0).max(1.0),
+            bh = (h as f32 - 3.0).max(1.0),
+            br = (r - 1.5).max(1.0),
+        );
+        let out = Pixels::new();
+        if let Ok((out_w, out_h, rgba)) =
+            rune::svg_rgba_with_options(svg.as_bytes(), &SvgRasterOptions::new(rw.max(rh)))
+        {
+            out.replace(out_w, out_h, rgba);
+        }
+        cache.borrow_mut().insert(key, out.clone());
+        out
+    });
+
+    el().key("glass-rim")
+        .absolute(0.0, 0.0)
+        .size(width, height)
+        .pixels(&px)
+        .a11y_hidden()
+}
+
+/// Tactile 3D inner keycap highlight matching `UiHighlight.qml` + `capsule_fill.frag`
+/// inside `UiSelect.qml` (vertical specular lift + curved top rim + subtle hairline).
+pub fn select_highlight_3d(width: f32, height: f32, radius: f32, scale: f32) -> El {
+    let w = width.max(4.0).round() as u32;
+    let h = height.max(4.0).round() as u32;
+    let r_x10 = (radius.min(height * 0.5) * 10.0).round() as u32;
+    let key = (w, h, r_x10, 22, 7, 4u8);
+
+    let px = RIM_CACHE.with(|cache| {
+        if let Some(found) = cache.borrow().get(&key) {
+            return found.clone();
+        }
+        let sc = scale.max(1.0);
+        let rw = (w as f32 * sc).round() as u32;
+        let rh = (h as f32 * sc).round() as u32;
+        let r = radius.min(height * 0.5);
+        let iw = (w as f32 - 1.0).max(1.0);
+        let ih = (h as f32 - 1.0).max(1.0);
+        let ir = (r - 0.5).max(0.5);
+        let svg = format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 {w} {h}' width='{rw}' height='{rh}' fill='none'>\
+             <defs>\
+               <linearGradient id='hf' x1='0' y1='0' x2='0' y2='1'>\
+                 <stop offset='0%' stop-color='#ffffff' stop-opacity='0.16'/>\
+                 <stop offset='55%' stop-color='#ffffff' stop-opacity='0.11'/>\
+                 <stop offset='100%' stop-color='#ffffff' stop-opacity='0.08'/>\
+               </linearGradient>\
+               <linearGradient id='hr' x1='0' y1='0' x2='0' y2='1'>\
+                 <stop offset='0%' stop-color='#ffffff' stop-opacity='0.24'/>\
+                 <stop offset='28%' stop-color='#ffffff' stop-opacity='0.09'/>\
+                 <stop offset='72%' stop-color='#ffffff' stop-opacity='0.05'/>\
+                 <stop offset='100%' stop-color='#ffffff' stop-opacity='0.08'/>\
+               </linearGradient>\
+             </defs>\
+             <rect x='0' y='0' width='{w}' height='{h}' rx='{r:.2}' fill='url(#hf)'/>\
+             <rect x='0.5' y='0.5' width='{iw:.2}' height='{ih:.2}' rx='{ir:.2}' stroke='url(#hr)' stroke-width='1'/>\
+             </svg>"
+        );
+        let out = Pixels::new();
+        if let Ok((out_w, out_h, rgba)) =
+            rune::svg_rgba_with_options(svg.as_bytes(), &SvgRasterOptions::new(rw.max(rh)))
+        {
+            out.replace(out_w, out_h, rgba);
+        }
+        cache.borrow_mut().insert(key, out.clone());
+        out
+    });
+
+    el().key("opt-3d-hl")
+        .absolute(0.0, 0.0)
+        .size(width, height)
+        .pixels(&px)
         .a11y_hidden()
 }
 
@@ -135,7 +245,14 @@ pub fn capsule_rim_with_grad(
     let r_x10 = (radius.min(height * 0.5) * 10.0).round() as u32;
     let ta_x100 = (top_alpha * 100.0).round() as u32;
     let ba_x100 = (border_alpha * 100.0).round() as u32;
-    let key = (w, h, r_x10, ta_x100, ba_x100, main_grad);
+    let key = (
+        w,
+        h,
+        r_x10,
+        ta_x100,
+        ba_x100,
+        if main_grad { 1u8 } else { 0u8 },
+    );
 
     let px = RIM_CACHE.with(|cache| {
         if let Some(found) = cache.borrow().get(&key) {
@@ -259,11 +376,19 @@ pub fn ui_setting(key: &str, title: &str, hint: Option<&str>, control: El) -> El
     let mut left = col().gap(1.0).grow(1.0).min_w(0.0).child(
         text(title)
             .font(theme::font_body_medium())
-            .color(theme::text()),
+            .color(theme::text())
+            .max_lines(1)
+            .ellipsis("…"),
     );
     if let Some(h) = hint {
         if !h.is_empty() {
-            left = left.child(text(h).font(theme::font_small()).color(theme::text_muted()));
+            left = left.child(
+                text(h)
+                    .font(theme::font_small())
+                    .color(theme::text_muted())
+                    .max_lines(1)
+                    .ellipsis("…"),
+            );
         }
     }
     row()
@@ -1031,23 +1156,53 @@ pub fn ui_download_bar<S: 'static>(
         )
 }
 
-/// `UiTip.qml` — floating glass tooltip balloon for the year heatmap.
-pub fn ui_tip(text_str: String, x: f32, y: f32, hair: f32) -> El {
-    let tip_w = (inter_text_width(&text_str, 12.0, false) + 24.0).ceil();
+/// `UiTip.qml` — always-mounted floating dark tooltip balloon for the year heatmap.
+/// Keeps a fixed key (`"heatmap-tip"`) and smoothly glides `(x, y)` + fades `opacity`
+/// without triggering an isolated `effect_backdrop` copy on every cell move (which caused
+/// black/blank blur flashes during opacity fade and stutter across cells).
+pub fn ui_tip_persistent(text_str: String, x: f32, y: f32, visible: bool, hair: f32) -> El {
+    let tip_w = (inter_text_width(&text_str, 12.0, false) + 34.0)
+        .max(80.0)
+        .ceil();
     let tip_h = 28.0f32;
     el().key("heatmap-tip")
         .absolute(x, y)
         .size(tip_w, tip_h)
         .radius(10.0)
+        .continuous_corners()
+        .fill(theme::float_tint().alpha(0.95))
+        .border(hair, Color::WHITE.alpha(0.09))
+        .opacity(if visible { 1.0 } else { 0.0 })
+        .reflow_motion(theme::spring_ui())
         .shadow(4.0, 12.0, theme::shadow_main())
-        .child(ui_glass_backdrop(compositor::FX_LENS_TIP, 10.0, hair))
         .child(
-            el().w_full().h_full().center().child(
-                text(text_str)
-                    .font(theme::font_small_medium())
-                    .color(theme::text())
-                    .a11y_hidden(),
-            ),
+            el().key("tip-sheen")
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h(hair)
+                .px(6.0)
+                .a11y_hidden()
+                .child(
+                    el().w_full()
+                        .h(hair)
+                        .fill(Color::WHITE.alpha(0.14))
+                        .a11y_hidden(),
+                ),
+        )
+        .child(
+            el().key("tip-body")
+                .w_full()
+                .h_full()
+                .px(12.0)
+                .center()
+                .child(
+                    text(text_str)
+                        .key("tip-text")
+                        .font(theme::font_small_medium())
+                        .color(theme::text())
+                        .max_lines(1)
+                        .a11y_hidden(),
+                ),
         )
         .a11y_hidden()
 }
@@ -1059,7 +1214,7 @@ pub fn ui_select_trigger<S: 'static>(
     leading: Option<IconName>,
     open: bool,
     scale: f32,
-    on_toggle: impl Fn(&mut S) + 'static,
+    on_toggle: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let text_str = display_text.into();
     let mut inner = row()
@@ -1068,6 +1223,8 @@ pub fn ui_select_trigger<S: 'static>(
         .pl(if leading.is_some() { 13.0 } else { 14.0 })
         .pr(11.0)
         .gap(8.0)
+        .radius(theme::RADIUS_CAPSULE)
+        .clip_rounded(theme::RADIUS_CAPSULE)
         .center_y();
 
     if let Some(ico) = leading {
@@ -1078,6 +1235,8 @@ pub fn ui_select_trigger<S: 'static>(
             text(text_str.clone())
                 .font(theme::font_body_medium())
                 .color(theme::text())
+                .max_lines(1)
+                .ellipsis("…")
                 .grow(1.0)
                 .min_w(0.0)
                 .a11y_hidden(),
@@ -1131,7 +1290,15 @@ pub fn ui_select_popup<S: 'static>(
     on_pick: impl Fn(&mut S, usize) + Clone + 'static,
 ) -> El {
     let pop_w = theme::SELECT_WIDTH.max(232.0);
-    let mut list = col().w(pop_w).padding(5.0).gap(0.0);
+    let pop_h = options.len() as f32 * theme::CONTROL_HEIGHT + 10.0;
+    let item_w = pop_w - 10.0;
+    let mut list = col()
+        .key("select-list")
+        .w(pop_w)
+        .padding(5.0)
+        .gap(0.0)
+        .radius(theme::RADIUS_POPUP)
+        .clip_rounded(theme::RADIUS_POPUP);
     for (i, (val, lbl)) in options.iter().enumerate() {
         let active = val == current_value;
         let pick_cb = on_pick.clone();
@@ -1142,30 +1309,42 @@ pub fn ui_select_popup<S: 'static>(
             .px(12.0)
             .gap(12.0)
             .radius(theme::RADIUS_SELECT_ITEM)
-            .hover_fill(theme::select_hover_bg())
+            .clip_rounded(theme::RADIUS_SELECT_ITEM)
+            .hover_fill(if active {
+                Color::TRANSPARENT
+            } else {
+                theme::select_hover_bg()
+            })
             .center_y()
-            .on_press(move |st: &mut S| pick_cb(st, i))
-            .child(
-                text(lbl.clone())
-                    .font(theme::font_body())
-                    .color(theme::text())
-                    .grow(1.0)
-                    .min_w(0.0),
-            );
+            .on_press(move |st: &mut S| pick_cb(st, i));
         if active {
-            item = item
-                .fill(theme::select_hover_bg())
-                .border(hair, theme::rim_subtle())
-                .child(icon(IconName::Check, theme::HEX_TEXT, 14.0, scale));
+            item = item.child(select_highlight_3d(
+                item_w,
+                theme::CONTROL_HEIGHT,
+                theme::RADIUS_SELECT_ITEM,
+                scale,
+            ));
+        }
+        item = item.child(
+            text(lbl.clone())
+                .font(theme::font_body())
+                .color(theme::text())
+                .max_lines(1)
+                .ellipsis("…")
+                .grow(1.0)
+                .min_w(0.0),
+        );
+        if active {
+            item = item.child(icon(IconName::Check, theme::HEX_TEXT, 14.0, scale));
         }
         list = list.child(item);
     }
 
     let popup_card = el()
         .key(key.into())
-        .w(pop_w)
+        .size(pop_w, pop_h)
         .radius(theme::RADIUS_POPUP)
-        .shadow(8.0, 18.0, theme::shadow_main())
+        .shadow(10.0, 22.0, theme::shadow_main())
         .anchored(trigger_key, Side::Bottom, Align::End, 8.0)
         .anchored_margin(18.0)
         .anchored_fit(trigger_key, Side::Bottom, Align::End, 8.0)
@@ -1174,7 +1353,8 @@ pub fn ui_select_popup<S: 'static>(
             theme::RADIUS_POPUP,
             hair,
         ))
-        .child(list);
+        .child(list)
+        .child(liquid_glass_rim(pop_w, pop_h, theme::RADIUS_POPUP, scale));
 
     el().absolute(0.0, 0.0)
         .w_full()

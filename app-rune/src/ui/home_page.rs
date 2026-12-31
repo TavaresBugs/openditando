@@ -129,6 +129,8 @@ fn build_history_row(
                     text(preview.clone())
                         .font(theme::font_body())
                         .color(theme::text())
+                        .max_lines(1)
+                        .ellipsis("…")
                         .grow(1.0)
                         .min_w(0.0),
                 );
@@ -219,7 +221,8 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32, overlays: &mut Vec<El>
         Some(IconName::Mic),
         s.home_mic_menu_open,
         scale,
-        |st: &mut AppState| {
+        |st: &mut AppState, tx: &mut Tx| {
+            tx.instant();
             st.home_mic_menu_open = !st.home_mic_menu_open;
         },
     );
@@ -311,13 +314,19 @@ pub fn view(s: &AppState, k: &Kit, scale: f32, hair: f32, overlays: &mut Vec<El>
             &heatmap,
             heatmap_w,
             s.hovered_heatmap_idx,
+            s.last_heatmap_idx,
             s.now_ms,
             scale,
             hair,
             &t,
             &fmt_int,
             |st: &mut AppState, idx| {
-                st.hovered_heatmap_idx = idx;
+                if st.hovered_heatmap_idx != idx {
+                    if let Some(i) = idx {
+                        st.last_heatmap_idx = Some(i);
+                    }
+                    st.hovered_heatmap_idx = idx;
+                }
             },
         ));
 

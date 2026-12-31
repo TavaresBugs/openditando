@@ -92,6 +92,7 @@ pub fn heatmap_view<S: 'static>(
     hm: &YearHeatmap,
     available_width: f32,
     hovered_idx: Option<usize>,
+    last_idx: Option<usize>,
     now_ms: i64,
     scale: f32,
     hair: f32,
@@ -180,7 +181,53 @@ pub fn heatmap_view<S: 'static>(
     // Future cell mask stored compactly for pointer hit-testing without cloning full cells.
     let futures: Vec<bool> = hm.cells.iter().map(|c| c.future).collect();
     let on_hover_leave = on_hover.clone();
-    let mut cells_area = el()
+    // Use `last_idx` as the anchor while fading out so the tooltip never clears to an empty
+    // box or flies back toward (0, 0) on mouse leave.
+    let active_cell = hovered_idx
+        .and_then(|idx| hm.cells.get(idx))
+        .filter(|c| !c.future);
+    let tip_cell = active_cell.or_else(|| {
+        last_idx
+            .and_then(|idx| hm.cells.get(idx))
+            .filter(|c| !c.future)
+    });
+    let tip_visible = active_cell.is_some();
+
+    let (hover_cx, hover_cy, hover_level, hover_shown) = match tip_cell {
+        Some(cell) => (
+            (cell.col as f32 * col_step).round(),
+            cell.row as f32 * row_step,
+            cell.level,
+            active_cell.is_some(),
+        ),
+        None => (0.0, 0.0, 0, false),
+    };
+
+    let (tip_text, tip_x, tip_y, tip_shown) = match tip_cell {
+        Some(cell) => {
+            let txt = logic::format_day_tooltip(cell, now_ms, t, fmt_int);
+            let tip_w = (controls::inter_text_width(&txt, 12.0, false) + 34.0)
+                .max(80.0)
+                .ceil();
+            let tip_h = 28.0f32;
+            let cx = (cell.col as f32 * col_step).round();
+            let cy = cell.row as f32 * row_step;
+            let tx_pos = (cx + cell_size * 0.5 - tip_w * 0.5)
+                .clamp(0.0, (grid_w - tip_w).max(0.0))
+                .round();
+            let ty_abs = month_row_h + cy;
+            let ty_pos = if ty_abs - tip_h - 10.0 >= 0.0 {
+                (ty_abs - tip_h - 10.0).round()
+            } else {
+                (ty_abs + cell_size + 10.0).round()
+            };
+            let show_txt = tip_visible && !txt.is_empty();
+            (txt, tx_pos, ty_pos, show_txt)
+        }
+        None => (String::new(), 0.0, 0.0, false),
+    };
+
+    let cells_area = el()
         .key("heatmap-cells")
         .size(grid_w, grid_h)
         .on_pointer_move_local(move |st: &mut S, ev: PointerEvent, _tx: &mut Tx| {
@@ -202,44 +249,29 @@ pub fn heatmap_view<S: 'static>(
                 on_hover_leave(st, None);
             }
         })
-        .child(el().size(grid_w, grid_h).pixels(&px).a11y_hidden());
+        .child(
+            el().key("hm-bitmap")
+                .size(grid_w, grid_h)
+                .pixels(&px)
+                .a11y_hidden(),
+        )
+        .child(
+            el().key("hm-hover-cell")
+                .absolute(hover_cx, hover_cy)
+                .size(cell_size, cell_size)
+                .radius(cell_r)
+                .fill(level_color(hover_level))
+                .scale(if hover_shown { 1.28 } else { 1.0 })
+                .opacity(if hover_shown { 1.0 } else { 0.0 })
+                .scale_motion(theme::spring_ui())
+                .a11y_hidden(),
+        );
 
-    let mut tip_el: Option<El> = None;
-    if let Some(idx) = hovered_idx {
-        if let Some(cell) = hm.cells.get(idx) {
-            if !cell.future {
-                let cx = (cell.col as f32 * col_step).round();
-                let cy = cell.row as f32 * row_step;
-                cells_area = cells_area.child(
-                    el().absolute(cx, cy)
-                        .size(cell_size, cell_size)
-                        .radius(cell_r)
-                        .fill(level_color(cell.level))
-                        .scale(1.28)
-                        .a11y_hidden(),
-                );
-                let tip_text = logic::format_day_tooltip(cell, now_ms, t, fmt_int);
-                if !tip_text.is_empty() {
-                    let tip_w = (controls::inter_text_width(&tip_text, 12.0, false) + 24.0).ceil();
-                    let tip_h = 28.0f32;
-                    let tx_pos = (cx + cell_size * 0.5 - tip_w * 0.5)
-                        .clamp(0.0, (grid_w - tip_w).max(0.0))
-                        .round();
-                    let ty_abs = month_row_h + cy;
-                    let ty_pos = if ty_abs - tip_h - 7.0 >= 0.0 {
-                        (ty_abs - tip_h - 7.0).round()
-                    } else {
-                        (ty_abs + cell_size + 7.0).round()
-                    };
-                    tip_el = Some(controls::ui_tip(tip_text, tx_pos, ty_pos, hair));
-                }
-            }
-        }
-    }
-
-    let mut root = col().w_full().child(months_row).child(cells_area);
-    if let Some(tip) = tip_el {
-        root = root.child(tip);
-    }
-    root
+    col()
+        .w_full()
+        .child(months_row)
+        .child(cells_area)
+        .child(controls::ui_tip_persistent(
+            tip_text, tip_x, tip_y, tip_shown, hair,
+        ))
 }
