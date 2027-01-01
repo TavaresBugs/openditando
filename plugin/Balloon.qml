@@ -145,7 +145,7 @@ PanelWindow {
         anchors.centerIn: parent
         visible: root.warning !== ""
         textFormat: Text.PlainText
-        text: root.warning !== "" ? root.strings.t("error." + root.warning) : ""
+        text: root.warning !== "" ? (root.service && root.service.t ? root.service.t("error." + root.warning) : root.strings.t("error." + root.warning)) : ""
         color: root.ink
         font.family: Style.font.family
         font.pixelSize: Style.font.body

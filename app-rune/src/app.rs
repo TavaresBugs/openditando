@@ -91,7 +91,6 @@ pub struct AppState {
     pub model_name_input: TextEdit,
     pub model_field_input: TextEdit,
     pub model_key_input: TextEdit,
-    pub copied_agent_prompt: bool,
     pub formats_open: bool,
     pub tinyasr_languages_open: bool,
     pub tinyasr_lang_filter: TextEdit,
@@ -100,6 +99,7 @@ pub struct AppState {
     pub retention_open: SelectState,
     pub settings_mic_menu_open: bool,
     pub settings_ret_menu_open: bool,
+    pub settings_ui_lang_menu_open: bool,
     pub home_mic_menu_open: bool,
     pub recording_shortcut: bool,
     pub shortcut_anchor_key: String,
@@ -127,11 +127,12 @@ pub struct AppState {
     // Focused text capsule (`UiField.qml` focus halo + border focus)
     pub focused_field: Option<String>,
 
-    // Active pressed copy/action button (`GlassActionButton` droplet merge)
-    pub pressed_action_btn: bool,
+    // Hyprland `animations:enabled` -> `cx.reduced_motion(...)` (`platform_linux.cpp:40-80`)
+    pub reduce_motion: bool,
 
     // `UiSelect` keyboard & sliding hover cursor (`UiSelect.qml:181-243`)
     pub select_cursor: Option<usize>,
+    pub select_scroll_y: f32,
 
     // `HomePage.qml:115-120` `holdTop()` scroll anchoring on resize
     pub home_scroll_y: f32,
@@ -198,7 +199,6 @@ impl AppState {
             model_name_input: TextEdit::default(),
             model_field_input: TextEdit::default(),
             model_key_input: TextEdit::default().secure(),
-            copied_agent_prompt: false,
             formats_open: false,
             tinyasr_languages_open: false,
             tinyasr_lang_filter: TextEdit::default(),
@@ -207,6 +207,7 @@ impl AppState {
             retention_open: SelectState::default(),
             settings_mic_menu_open: false,
             settings_ret_menu_open: false,
+            settings_ui_lang_menu_open: false,
             home_mic_menu_open: false,
             recording_shortcut: false,
             shortcut_anchor_key: "shortcut-control".into(),
@@ -225,8 +226,9 @@ impl AppState {
             spotlight: None,
             pressed_switch: None,
             focused_field: None,
-            pressed_action_btn: false,
+            reduce_motion: false,
             select_cursor: None,
+            select_scroll_y: 0.0,
             home_scroll_y: 0.0,
             home_hold_top_pending: false,
             copy_pop_start: None,
@@ -237,13 +239,9 @@ impl AppState {
     }
 
     pub fn new_real(initial_page: Page) -> Self {
-        Self::base_state(
-            initial_page,
-            Translator::load_default(),
-            AppService::load_default(),
-            now_epoch_ms(),
-            false,
-        )
+        let service = AppService::load_default();
+        let tr = Translator::load_with_override(&service.settings.ui_language);
+        Self::base_state(initial_page, tr, service, now_epoch_ms(), false)
     }
 
     /// Rich deterministic sample dataset for side-by-side headless comparison with Qt screenshots.
@@ -609,8 +607,10 @@ impl AppState {
     pub fn close_popups(&mut self, tx: &mut Tx) {
         self.settings_mic_menu_open = false;
         self.settings_ret_menu_open = false;
+        self.settings_ui_lang_menu_open = false;
         self.home_mic_menu_open = false;
         self.select_cursor = None;
+        self.select_scroll_y = 0.0;
         if self.recording_shortcut {
             self.recording_shortcut = false;
             self.captured_shortcut_keys.clear();
@@ -802,6 +802,7 @@ pub fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
                     s.seg_from_idx = next_idx;
                     s.seg_to_idx = next_idx;
                     s.seg_anim_start = None;
+                    s.tr.reload_with_override(&s.service.settings.ui_language);
                 }
                 WatchKind::Words => s.service.reload_words(),
                 WatchKind::History => {
@@ -820,7 +821,7 @@ pub fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
                 WatchKind::Models => s.service.refresh_models_async(),
                 WatchKind::Packs => s.service.refresh_packs_async(),
                 WatchKind::Language => {
-                    s.tr.reload();
+                    s.tr.reload_with_override(&s.service.settings.ui_language);
                 }
             }
             dirty = true;
@@ -831,6 +832,7 @@ pub fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     if let Some(hl) = s.hypr_listener.as_ref() {
         if hl.take_reloaded() {
             s.service.refresh_binds_async();
+            s.service.refresh_reduce_motion_async();
             dirty = true;
         }
     }
@@ -839,6 +841,12 @@ pub fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     let outcome = s.service.poll_processes();
     if outcome.changed {
         dirty = true;
+    }
+    if let Some(rm) = outcome.reduce_motion {
+        if s.reduce_motion != rm {
+            s.reduce_motion = rm;
+            dirty = true;
+        }
     }
     if outcome.model_added {
         s.model_target_input.clear();
@@ -865,10 +873,78 @@ pub fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     dirty
 }
 
+/// Mirrors `UiSelect.qml:181-187` (`ensureCursorVisible`) so keyboard navigation keeps
+/// the highlighted option inside the scrollable viewport for menus with >8 options.
+pub fn ensure_select_cursor_visible(s: &mut AppState, tx: &mut Tx, scroll_key: &str, idx: usize) {
+    let view_h = crate::ui::controls::SELECT_MAX_H;
+    let row_y = 5.0 + idx as f32 * theme::CONTROL_HEIGHT;
+    let row_bottom = row_y + theme::CONTROL_HEIGHT;
+    if row_y < s.select_scroll_y {
+        s.select_scroll_y = (row_y - 5.0).max(0.0);
+        tx.scroll_to_instant(scroll_key, 0.0, s.select_scroll_y);
+    } else if row_bottom > s.select_scroll_y + view_h {
+        s.select_scroll_y = (row_bottom + 5.0 - view_h).max(0.0);
+        tx.scroll_to_instant(scroll_key, 0.0, s.select_scroll_y);
+    }
+}
+
 pub fn on_unhandled_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     // `UiSelect.qml:229-243`: full keyboard navigation when any select popup is open.
     if s.home_mic_menu_open || s.settings_mic_menu_open {
+        let scroll_key = if s.home_mic_menu_open {
+            "home-mic-popup-scroll"
+        } else {
+            "settings-mic-popup-scroll"
+        };
         let len = s.service.microphones.len() + 1;
+        match &ev.key {
+            Key::Escape => {
+                s.close_popups(tx);
+                return true;
+            }
+            Key::Down => {
+                let next = s.select_cursor.map_or(0, |c| (c + 1) % len);
+                s.select_cursor = Some(next);
+                ensure_select_cursor_visible(s, tx, scroll_key, next);
+                return true;
+            }
+            Key::Up => {
+                let next = s.select_cursor.map_or(len - 1, |c| (c + len - 1) % len);
+                s.select_cursor = Some(next);
+                ensure_select_cursor_visible(s, tx, scroll_key, next);
+                return true;
+            }
+            Key::Home => {
+                s.select_cursor = Some(0);
+                ensure_select_cursor_visible(s, tx, scroll_key, 0);
+                return true;
+            }
+            Key::End => {
+                s.select_cursor = Some(len - 1);
+                ensure_select_cursor_visible(s, tx, scroll_key, len - 1);
+                return true;
+            }
+            Key::Enter | Key::Text(_)
+                if matches!(&ev.key, Key::Enter) || matches!(&ev.key, Key::Text(t) if t == " ") =>
+            {
+                let idx = s.select_cursor.unwrap_or(0).min(len - 1);
+                let val = if idx == 0 {
+                    String::new()
+                } else {
+                    s.service
+                        .microphones
+                        .get(idx - 1)
+                        .map(|m| m.name.clone())
+                        .unwrap_or_default()
+                };
+                let _ = s.service.update_settings(|cfg| cfg.microphone = val);
+                s.close_popups(tx);
+                return true;
+            }
+            _ => {}
+        }
+    } else if s.settings_ui_lang_menu_open {
+        let len = crate::ui::settings_page::UI_LANG_KEYS.len();
         match &ev.key {
             Key::Escape => {
                 s.close_popups(tx);
@@ -896,16 +972,11 @@ pub fn on_unhandled_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 if matches!(&ev.key, Key::Enter) || matches!(&ev.key, Key::Text(t) if t == " ") =>
             {
                 let idx = s.select_cursor.unwrap_or(0).min(len - 1);
-                let val = if idx == 0 {
-                    String::new()
-                } else {
-                    s.service
-                        .microphones
-                        .get(idx - 1)
-                        .map(|m| m.name.clone())
-                        .unwrap_or_default()
-                };
-                let _ = s.service.update_settings(|cfg| cfg.microphone = val);
+                let next_val = crate::ui::settings_page::UI_LANG_KEYS[idx].to_owned();
+                let _ = s
+                    .service
+                    .update_settings(|cfg| cfg.ui_language = next_val.clone());
+                s.tr.reload_with_override(&next_val);
                 s.close_popups(tx);
                 return true;
             }
@@ -962,6 +1033,7 @@ pub fn on_unhandled_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if s.recording_shortcut
             || s.settings_mic_menu_open
             || s.settings_ret_menu_open
+            || s.settings_ui_lang_menu_open
             || s.home_mic_menu_open
         {
             s.close_popups(tx);
@@ -1114,6 +1186,7 @@ fn rune_key_to_shortcut_name(key: &Key) -> Option<String> {
 }
 
 pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
+    cx.reduced_motion(s.reduce_motion || cx.system_reduced_motion());
     let scale = cx.env().scale;
     let hair = 1.0 / scale;
     let k = theme::make_kit();

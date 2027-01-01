@@ -241,14 +241,16 @@ pub fn view(
             tx.instant();
             let next = !st.home_mic_menu_open;
             st.home_mic_menu_open = next;
+            st.select_scroll_y = 0.0;
             if next {
-                st.select_cursor = Some(
-                    st.service
-                        .microphones
-                        .iter()
-                        .position(|m| m.name == st.service.settings.microphone)
-                        .map_or(0, |i| i + 1),
-                );
+                let idx = st
+                    .service
+                    .microphones
+                    .iter()
+                    .position(|m| m.name == st.service.settings.microphone)
+                    .map_or(0, |i| i + 1);
+                st.select_cursor = Some(idx);
+                crate::app::ensure_select_cursor_visible(st, tx, "home-mic-popup-scroll", idx);
                 if !st.is_demo {
                     st.service.refresh_microphones_async();
                 }
@@ -272,10 +274,12 @@ pub fn view(
             s.select_cursor,
             scale,
             hair,
+            |st: &mut AppState, y| st.select_scroll_y = y,
             |st: &mut AppState, i| st.select_cursor = Some(i),
             |st: &mut AppState| {
                 st.home_mic_menu_open = false;
                 st.select_cursor = None;
+                st.select_scroll_y = 0.0;
             },
             move |st: &mut AppState, idx| {
                 if let Some(val) = values.get(idx) {
@@ -284,6 +288,7 @@ pub fn view(
                 }
                 st.home_mic_menu_open = false;
                 st.select_cursor = None;
+                st.select_scroll_y = 0.0;
             },
         ));
     }

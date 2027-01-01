@@ -51,7 +51,28 @@ Item {
 
   property var binds: []
   property var shortcutKeys: []
-  readonly property string shortcut: Logic.formatShortcut(shortcutKeys, function(k) { return strings.t(k) })
+  readonly property string shortcut: Logic.formatShortcut(shortcutKeys, function(k) { return root.t(k) })
+
+  readonly property string uiLanguage: typeof settingsObj.uiLanguage === "string" ? settingsObj.uiLanguage : ""
+  property var catalogEn: ({})
+  property var catalogPtBr: ({})
+  property int langRev: 0
+  onUiLanguageChanged: langRev++
+
+  function t(key) {
+    var _rev = root.langRev
+    var code = root.uiLanguage.trim()
+    if (code === "en") {
+      if (root.catalogEn[key] !== undefined) return root.catalogEn[key]
+      return strings.t(key)
+    }
+    if (code === "pt-BR" || code.indexOf("pt") === 0) {
+      if (root.catalogPtBr[key] !== undefined) return root.catalogPtBr[key]
+      if (root.catalogEn[key] !== undefined) return root.catalogEn[key]
+      return strings.t(key)
+    }
+    return strings.t(key)
+  }
 
   readonly property var languages: Array.isArray(settingsObj.languages) ? settingsObj.languages : ["pt", "en"]
   readonly property string microphone: typeof settingsObj.microphone === "string" ? settingsObj.microphone : ""
@@ -89,7 +110,8 @@ Item {
       edge: "bottom",
       model: "",
       saveHistory: true,
-      historyRetention: "forever"
+      historyRetention: "forever",
+      uiLanguage: ""
     }
   }
 
@@ -358,6 +380,26 @@ Item {
   Component.onCompleted: refresh()
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+
+  FileView {
+    id: enCatalogFile
+    path: String(Qt.resolvedUrl("i18n/en.json")).replace(/^file:\/\//, "")
+    blockLoading: true
+    printErrors: false
+    onLoaded: {
+      try { root.catalogEn = JSON.parse(text()); root.langRev++ } catch (e) {}
+    }
+  }
+
+  FileView {
+    id: ptBrCatalogFile
+    path: String(Qt.resolvedUrl("i18n/pt-BR.json")).replace(/^file:\/\//, "")
+    blockLoading: true
+    printErrors: false
+    onLoaded: {
+      try { root.catalogPtBr = JSON.parse(text()); root.langRev++ } catch (e) {}
+    }
+  }
 
   FileView {
     id: settingsFile

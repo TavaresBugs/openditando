@@ -67,18 +67,46 @@ pub fn default_language_file() -> PathBuf {
     config.join("omarchy/language")
 }
 
+pub fn normalize_override(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let norm = normalize_code(trimmed);
+    let base = norm.split('-').next().unwrap_or("");
+    if base == "pt" || norm == "pt-BR" {
+        "pt-BR".to_owned()
+    } else if base == "en" {
+        "en".to_owned()
+    } else {
+        String::new()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Translator {
     pub language: String,
+    pub override_lang: String,
     strings: HashMap<String, String>,
     language_file: PathBuf,
 }
 
 impl Translator {
     pub fn load_default() -> Self {
+        Self::load_with_override("")
+    }
+
+    pub fn load_with_override(override_lang: &str) -> Self {
         let file = default_language_file();
-        let lang = read_language(&file, "");
-        Self::for_language(lang, file)
+        let ov = normalize_override(override_lang);
+        let lang = if !ov.is_empty() {
+            ov.clone()
+        } else {
+            read_language(&file, "")
+        };
+        let mut tr = Self::for_language(lang, file);
+        tr.override_lang = ov;
+        tr
     }
 
     pub fn for_language(language: String, language_file: PathBuf) -> Self {
@@ -93,6 +121,7 @@ impl Translator {
         }
         Self {
             language: norm,
+            override_lang: String::new(),
             strings,
             language_file,
         }
@@ -103,11 +132,23 @@ impl Translator {
     }
 
     pub fn reload(&mut self) -> bool {
-        let next = read_language(&self.language_file, "");
-        if next == self.language {
+        let ov = self.override_lang.clone();
+        self.reload_with_override(&ov)
+    }
+
+    pub fn reload_with_override(&mut self, override_lang: &str) -> bool {
+        let ov = normalize_override(override_lang);
+        let next = if !ov.is_empty() {
+            ov.clone()
+        } else {
+            read_language(&self.language_file, "")
+        };
+        if next == self.language && ov == self.override_lang {
             return false;
         }
-        *self = Self::for_language(next, self.language_file.clone());
+        let mut tr = Self::for_language(next, self.language_file.clone());
+        tr.override_lang = ov;
+        *self = tr;
         true
     }
 
@@ -154,5 +195,24 @@ mod tests {
         let tr_en = Translator::for_language("en".into(), PathBuf::from("/nonexistent"));
         assert_eq!(tr_en.t("nav.settings"), "Settings");
         assert_eq!(tr_en.decimal_sep(), ".");
+    }
+
+    #[test]
+    fn override_language_beats_file_and_falls_back_when_empty() {
+        let dir = std::env::temp_dir().join(format!("ditando-i18n-test-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let lang_file = dir.join("language");
+        fs::write(&lang_file, "pt-BR\n").unwrap();
+
+        let mut tr = Translator::for_language("pt-BR".into(), lang_file.clone());
+        assert!(tr.reload_with_override("en"));
+        assert_eq!(tr.language, "en");
+        assert_eq!(tr.t("nav.settings"), "Settings");
+
+        assert!(tr.reload_with_override(""));
+        assert_eq!(tr.language, "pt-BR");
+        assert_eq!(tr.t("nav.settings"), "Configurações");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

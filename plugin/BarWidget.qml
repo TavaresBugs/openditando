@@ -39,7 +39,7 @@ Panel {
   })
   readonly property var rows: service ? pages[page]() : []
 
-  function tr(key) { return strings.t(key) }
+  function tr(key) { return service ? service.t(key) : strings.t(key) }
   function fmt(v, d) { return Logic.formatNumber(v, d, tr("number.group"), tr("number.decimal")) }
 
   // What was said, what is switched right here, and what opens the app: in the order of how often.
@@ -50,18 +50,18 @@ Panel {
       id: "said", glyph: copied ? "󰄬" : "󰆏", text: last.text, label: last.text,
       value: Logic.age(last.at, now, tr, fmt), long: true
     }] : []).concat([
-      { id: "historyWindow", glyph: "󰋚", label: strings.t("history"), app: true },
+      { id: "historyWindow", glyph: "󰋚", label: tr("history"), app: true },
       { line: true },
-      { id: "microphone", glyph: "󰍬", label: strings.t("microphone"), value: Logic.microphoneName(service, microphones, tr), opens: true },
+      { id: "microphone", glyph: "󰍬", label: tr("microphone"), value: Logic.microphoneName(service, microphones, tr), opens: true },
       {
-        id: quickLanguages ? "languages" : "languagesWindow", glyph: "󰗊", label: strings.t("languages"),
-        value: service.usable.map(languageName).join(", ") || strings.t("none"), opens: quickLanguages, app: !quickLanguages
+        id: quickLanguages ? "languages" : "languagesWindow", glyph: "󰗊", label: tr("languages"),
+        value: service.usable.map(languageName).join(", ") || tr("none"), opens: quickLanguages, app: !quickLanguages
       },
-      { id: "live", glyph: "󰦨", label: strings.t("live"), on: service.live },
+      { id: "live", glyph: "󰦨", label: tr("live"), on: service.live },
       { line: true },
-      { id: "modelsWindow", glyph: "󰍛", label: strings.t("model"), value: service.model ? service.model.name : "TinyASR", app: true },
-      { id: "wordsWindow", glyph: "󰓆", label: strings.t("words"), value: service.words.length ? fmt(service.words.length) : strings.t("noWords"), app: true },
-      { id: "settingsWindow", glyph: "󰒓", label: strings.t("settings"), app: true }
+      { id: "modelsWindow", glyph: "󰍛", label: tr("model"), value: service.model ? service.model.name : "TinyASR", app: true },
+      { id: "wordsWindow", glyph: "󰓆", label: tr("words"), value: service.words.length ? fmt(service.words.length) : tr("noWords"), app: true },
+      { id: "settingsWindow", glyph: "󰒓", label: tr("settings"), app: true }
     ])
   }
 
@@ -77,14 +77,14 @@ Panel {
       return installed.concat(
         installed.length > 0 && extra.length > 0 ? [{ line: true }] : [],
         extra,
-        [{ line: true }, { id: "languagesWindow", glyph: "󰇚", label: strings.t("download"), app: true }]
+        [{ line: true }, { id: "languagesWindow", glyph: "󰇚", label: tr("download"), app: true }]
       )
     }
-    return installed.concat([{ line: true }, { id: "languagesWindow", glyph: "󰇚", label: strings.t("download"), app: true }])
+    return installed.concat([{ line: true }, { id: "languagesWindow", glyph: "󰇚", label: tr("download"), app: true }])
   }
 
   function microphoneRows() {
-    return [{ id: "input", name: "", label: strings.t("systemMicrophone"), picked: service.microphone === "" }].concat(
+    return [{ id: "input", name: "", label: tr("systemMicrophone"), picked: service.microphone === "" }].concat(
       microphones.map(function(node) {
         return { id: "input", name: node.name, label: node.description || node.name, picked: service.microphone === node.name }
       }))
@@ -185,7 +185,7 @@ Panel {
     iconComponent: Component { Item {} }
     active: root.listening
     opacity: root.on ? 1 : 0.5
-    tooltipText: strings.t("tooltip")
+    tooltipText: root.tr("tooltip")
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.RightButton && root.service) root.service.toggle()
       else root.toggle()
@@ -251,7 +251,7 @@ Panel {
             spacing: Style.space(2)
             Text {
               textFormat: Text.PlainText
-              text: strings.t("name")
+              text: root.tr("name")
               color: root.ink
               font.family: Style.font.family
               font.pixelSize: Style.font.subtitle
@@ -261,10 +261,10 @@ Panel {
               readonly property string error: root.service ? root.service.error : ""
               width: parent.width
               textFormat: Text.PlainText
-              text: root.copied ? strings.t("copied").toUpperCase() : error ? strings.t("error." + error)
-                : root.listening ? strings.t(root.service.phase)
-                : !root.on ? strings.t("off").toUpperCase()
-                : (root.shortcut || strings.t("noShortcut")).toUpperCase()
+              text: root.copied ? root.tr("copied").toUpperCase() : error ? root.tr("error." + error)
+                : root.listening ? root.tr(root.service.phase)
+                : !root.on ? root.tr("off").toUpperCase()
+                : (root.shortcut || root.tr("noShortcut")).toUpperCase()
               color: root.dim
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
@@ -284,7 +284,7 @@ Panel {
 
             PanelToolTip {
               visible: power.containsMouse
-              text: strings.t(root.on ? "turnOff" : "turnOn")
+              text: root.tr(root.on ? "turnOff" : "turnOn")
               fontFamily: Style.font.family
             }
           }
@@ -299,7 +299,7 @@ Panel {
           leftPadding: Style.space(10)
           Text {
             textFormat: Text.PlainText
-            text: (Commons.I18n.rightToLeft ? "›" : "‹") + "  " + (root.page ? strings.t(root.page) : "")
+            text: (Commons.I18n.rightToLeft ? "›" : "‹") + "  " + (root.page ? root.tr(root.page) : "")
             color: root.ink
             opacity: backArea.containsMouse ? 1 : 0.8
             font.family: Style.font.family

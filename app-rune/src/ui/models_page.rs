@@ -376,8 +376,10 @@ pub fn view(s: &AppState, win_w: f32, k: &Kit, scale: f32, hair: f32) -> El {
                             .color(theme::text_muted()),
                     );
                 }
+                let dl_key = format!("dl-{}", pack.id);
+                let dl_spot_key = dl_key.clone();
                 right_row = right_row.child(ui_download_capsule(
-                    format!("dl-{}", pack.id),
+                    dl_key.clone(),
                     dl_state,
                     if pack.progress >= 0.0 {
                         pack.progress
@@ -388,7 +390,9 @@ pub fn view(s: &AppState, win_w: f32, k: &Kit, scale: f32, hair: f32) -> El {
                     t("pausedLabel"),
                     !(dl_state == "idle" && any_pack_downloading),
                     !any_pack_downloading,
+                    s.spot_for(&dl_key),
                     scale,
+                    move |st: &mut AppState, pos| st.set_spot(&dl_spot_key, pos),
                     move |st: &mut AppState| {
                         st.service.start_download(&file_dl, &code_dl);
                     },
@@ -567,10 +571,7 @@ pub fn view(s: &AppState, win_w: f32, k: &Kit, scale: f32, hair: f32) -> El {
         k,
         scale,
         hair,
-        |st: &mut AppState| {
-            st.copied_agent_prompt = false;
-            &mut st.model_target_input
-        },
+        |st: &mut AppState| &mut st.model_target_input,
         |st: &mut AppState, focused, _tx| {
             if focused {
                 st.focused_field = Some("model-target-input".into());
@@ -605,40 +606,43 @@ pub fn view(s: &AppState, win_w: f32, k: &Kit, scale: f32, hair: f32) -> El {
         t("form.agentHint")
     };
 
-    let copy_label = if s.copied_agent_prompt {
+    let copy_active = s.copied_key.as_deref() == Some("copy-agent-prompt");
+    let copy_label = if copy_active {
         t("copied")
     } else {
         t("form.copyAgentPrompt")
     };
-
-    let copy_btn = controls::ui_action_button_merge(
+    let copy_icon = if copy_active {
+        IconName::Check
+    } else {
+        IconName::Copy
+    };
+    let copy_btn = controls::ui_button_spot_scaled(
         "copy-agent-prompt",
         copy_label,
-        IconName::Copy,
-        s.copied_agent_prompt || s.pressed_action_btn,
+        Some(copy_icon),
+        if copy_active {
+            s.copy_check_scale()
+        } else {
+            1.0
+        },
         if hf_page {
             ButtonVariant::Main
         } else {
             ButtonVariant::Soft
         },
+        true,
         s.spot_for("copy-agent-prompt"),
         scale,
         |st: &mut AppState, pos| st.set_spot("copy-agent-prompt", pos),
-        |st: &mut AppState, pressed, tx| {
-            tx.motion(theme::spring_ui());
-            st.pressed_action_btn = pressed;
-        },
         |st: &mut AppState, tx: &mut Tx| {
-            tx.motion(theme::spring_ui());
             let t_fn = |key: &str| st.tr.t(key);
             let prompt = logic::build_agent_model_prompt(
                 &st.model_target_input.text,
                 &st.service.engine_path.to_string_lossy(),
                 &t_fn,
             );
-            tx.copy(prompt.clone());
-            crate::platform::desktop::copy_to_clipboard(&prompt);
-            st.copied_agent_prompt = true;
+            st.mark_copied("copy-agent-prompt".into(), &prompt, tx);
         },
     );
 

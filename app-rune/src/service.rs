@@ -40,6 +40,8 @@ pub struct AppSettings {
     pub save_history: bool,
     #[serde(default = "default_retention")]
     pub history_retention: String,
+    #[serde(default)]
+    pub ui_language: String,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -68,6 +70,7 @@ impl Default for AppSettings {
             model: String::new(),
             save_history: true,
             history_retention: default_retention(),
+            ui_language: String::new(),
             extra: BTreeMap::new(),
         }
     }
@@ -229,6 +232,7 @@ pub struct PollOutcome {
     pub changed: bool,
     pub model_added: bool,
     pub shortcut_applied: Option<bool>,
+    pub reduce_motion: Option<bool>,
 }
 
 pub struct AppService {
@@ -277,6 +281,7 @@ pub struct AppService {
     models_proc: ProcessRunner,
     finder_proc: ProcessRunner,
     binds_proc: ProcessRunner,
+    reduce_motion_proc: ProcessRunner,
     apply_shortcut_proc: ProcessRunner,
     fetch_proc: ProcessRunner,
     adding_proc: ProcessRunner,
@@ -351,6 +356,7 @@ impl AppService {
             models_proc: ProcessRunner::default(),
             finder_proc: ProcessRunner::default(),
             binds_proc: ProcessRunner::default(),
+            reduce_motion_proc: ProcessRunner::default(),
             apply_shortcut_proc: ProcessRunner::default(),
             fetch_proc: ProcessRunner::default(),
             adding_proc: ProcessRunner::default(),
@@ -372,6 +378,7 @@ impl AppService {
             || self.models_proc.running
             || self.finder_proc.running
             || self.binds_proc.running
+            || self.reduce_motion_proc.running
             || self.apply_shortcut_proc.running
             || self.fetch_proc.running
             || self.adding_proc.running
@@ -772,6 +779,7 @@ impl AppService {
         self.refresh_models_async();
         self.find_models_async();
         self.refresh_binds_async();
+        self.refresh_reduce_motion_async();
         self.refresh_microphones_async();
     }
 
@@ -828,6 +836,22 @@ impl AppService {
         let w = Arc::clone(&self.wake);
         let prog = hyprctl.to_string_lossy().into_owned();
         let _ = self.binds_proc.start(&prog, &["binds", "-j"], move || w());
+    }
+
+    pub fn refresh_reduce_motion_async(&mut self) {
+        let Some(hyprctl) = desktop::hyprctl_path() else {
+            return;
+        };
+        if self.reduce_motion_proc.running {
+            return;
+        }
+        let w = Arc::clone(&self.wake);
+        let prog = hyprctl.to_string_lossy().into_owned();
+        let _ = self.reduce_motion_proc.start(
+            &prog,
+            &["-j", "getoption", "animations:enabled"],
+            move || w(),
+        );
     }
 
     pub fn start_download(&mut self, name: &str, language: &str) {
@@ -1059,6 +1083,7 @@ impl AppService {
             changed: false,
             model_added: false,
             shortcut_applied: None,
+            reduce_motion: None,
         };
 
         if let Some(rx) = self.mic_rx.as_ref() {
@@ -1177,6 +1202,27 @@ impl AppService {
                         outcome.shortcut_applied = Some(true);
                     }
                     outcome.changed = true;
+                }
+            }
+        }
+
+        for ev in self.reduce_motion_proc.poll() {
+            if let ProcessEvent::Finished {
+                exit_code: 0,
+                crashed: false,
+                output,
+            } = ev
+            {
+                if let Ok(obj) = serde_json::from_str::<Value>(&output) {
+                    let next = if let Some(b) = obj.get("bool").and_then(Value::as_bool) {
+                        Some(!b)
+                    } else {
+                        obj.get("int").and_then(Value::as_i64).map(|n| n == 0)
+                    };
+                    if let Some(rm) = next {
+                        outcome.reduce_motion = Some(rm);
+                        outcome.changed = true;
+                    }
                 }
             }
         }

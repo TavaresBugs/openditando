@@ -711,6 +711,34 @@ pub fn ui_button_spot<S: 'static>(
     on_spot: impl Fn(&mut S, Option<(f32, f32)>) + 'static,
     on_press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    ui_button_spot_scaled(
+        key,
+        label,
+        leading,
+        1.0,
+        variant,
+        enabled,
+        spotlight_pos,
+        scale,
+        on_spot,
+        on_press,
+    )
+}
+
+/// Variant of `ui_button_spot` that also animates the leading icon scale (e.g. copy checkmark pop).
+#[allow(clippy::too_many_arguments)]
+pub fn ui_button_spot_scaled<S: 'static>(
+    key: impl Into<String>,
+    label: impl Into<String>,
+    leading: Option<IconName>,
+    icon_scale: f32,
+    variant: ButtonVariant,
+    enabled: bool,
+    spotlight_pos: Option<(f32, f32)>,
+    scale: f32,
+    on_spot: impl Fn(&mut S, Option<(f32, f32)>) + 'static,
+    on_press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
     let key_str = key.into();
     let label_str = label.into();
     let (bg, fg, fg_hex, top_a, border_a, font) = match variant {
@@ -745,7 +773,13 @@ pub fn ui_button_spot<S: 'static>(
 
     let mut content = row().key("btn-content").gap(7.0).center_y();
     if let Some(ico) = leading {
-        content = content.child(icon(ico, fg_hex, 16.0, scale).key("btn-icon"));
+        content = content.child(
+            el().key("btn-icon")
+                .size(16.0, 16.0)
+                .center()
+                .scale(icon_scale)
+                .child(icon(ico, fg_hex, 16.0, scale)),
+        );
     }
     content = content.child(
         text(label_str.clone())
@@ -992,7 +1026,9 @@ pub fn ui_download_capsule<S: 'static>(
     paused_label: String,
     enabled: bool,
     can_resume: bool,
+    spotlight_pos: Option<(f32, f32)>,
     scale: f32,
+    on_spot: impl Fn(&mut S, Option<(f32, f32)>) + 'static,
     on_download: impl Fn(&mut S) + 'static,
     on_pause: impl Fn(&mut S) + 'static,
     on_resume: impl Fn(&mut S) + 'static,
@@ -1094,14 +1130,16 @@ pub fn ui_download_capsule<S: 'static>(
             );
     }
 
-    ui_button_with_icon(
+    ui_button_spot(
         key_str,
         idle_label,
         Some(IconName::Download),
         ButtonVariant::Soft,
         enabled,
+        spotlight_pos,
         scale,
-        on_download,
+        on_spot,
+        move |st: &mut S, _tx: &mut Tx| on_download(st),
     )
 }
 
@@ -1259,217 +1297,6 @@ pub fn ui_tip_persistent(text_str: String, x: f32, y: f32, visible: bool, hair: 
         .a11y_hidden()
 }
 
-/// `GlassActionButton` ("merge" droplet) from `liquidglass.onemorethink.dev/docs/action-button`:
-/// At rest, the leading icon floats beside the capsule as a separate circular glass droplet.
-/// When pressed or active (`merged = true`, e.g. copied / busy), the droplet smoothly glides and
-/// melts into the main capsule with spring motion while revealing the `Check` icon inside.
-#[allow(clippy::too_many_arguments)]
-pub fn ui_action_button_merge<S: 'static>(
-    key: impl Into<String>,
-    label: impl Into<String>,
-    idle_icon: IconName,
-    merged: bool,
-    variant: ButtonVariant,
-    spotlight_pos: Option<(f32, f32)>,
-    scale: f32,
-    on_spot: impl Fn(&mut S, Option<(f32, f32)>) + 'static,
-    on_pressing: impl Fn(&mut S, bool, &mut Tx) + 'static,
-    on_press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let key_str = key.into();
-    let label_str = label.into();
-    let h = theme::CONTROL_HEIGHT;
-    let (bg, fg, fg_hex, top_a, border_a, font) = match variant {
-        ButtonVariant::Main => (
-            theme::main_top(),
-            theme::main_text(),
-            theme::HEX_MAIN_TEXT,
-            0.10,
-            0.032,
-            theme::font_body_semibold(),
-        ),
-        _ => (
-            theme::l2(),
-            theme::text(),
-            theme::HEX_TEXT,
-            0.055,
-            0.022,
-            theme::font_body_medium(),
-        ),
-    };
-    let est_text_w = inter_text_width(&label_str, 13.0, variant == ButtonVariant::Main);
-    let body_w = (est_text_w + if merged { 22.0 + 30.0 } else { 30.0 }).ceil();
-    let drop_size = h;
-    let gap = if merged { 0.0 } else { 6.0 };
-    let total_w = if merged {
-        body_w
-    } else {
-        body_w + gap + drop_size
-    };
-    let drop_x = if merged {
-        body_w - drop_size
-    } else {
-        body_w + gap
-    };
-    let drop_scale = if merged { 0.55 } else { 1.0 };
-    let drop_opacity = if merged { 0.0 } else { 1.0 };
-    let shadow_col = if variant == ButtonVariant::Main {
-        theme::shadow_main()
-    } else {
-        theme::shadow_soft()
-    };
-
-    let on_spot_rc = std::rc::Rc::new(on_spot);
-    let on_move = std::rc::Rc::clone(&on_spot_rc);
-    let on_leave = std::rc::Rc::clone(&on_spot_rc);
-
-    let content = row()
-        .key("act-content")
-        .gap(7.0)
-        .center_y()
-        .child(
-            el().key("act-check-slot")
-                .size(if merged { 16.0 } else { 0.0 }, 16.0)
-                .opacity(if merged { 1.0 } else { 0.0 })
-                .reflow_motion(theme::spring_ui())
-                .center()
-                .child(icon(
-                    IconName::Check,
-                    if variant == ButtonVariant::Main {
-                        fg_hex
-                    } else {
-                        theme::HEX_ACCENT_INK
-                    },
-                    16.0,
-                    scale,
-                ))
-                .a11y_hidden(),
-        )
-        .child(text(label_str.clone()).font(font).color(fg).a11y_hidden());
-
-    let mut body = el()
-        .key("act-body")
-        .absolute(0.0, 0.0)
-        .size(body_w, h)
-        .radius(theme::RADIUS_CAPSULE)
-        .fill(if variant == ButtonVariant::Main {
-            Color::TRANSPARENT
-        } else if merged {
-            theme::accent_soft_bg()
-        } else {
-            bg
-        })
-        .reflow_motion(theme::spring_ui())
-        .center();
-
-    if variant == ButtonVariant::Main {
-        body = body
-            .child(
-                capsule_rim_with_grad(
-                    body_w,
-                    h,
-                    theme::RADIUS_CAPSULE,
-                    top_a,
-                    border_a,
-                    true,
-                    scale,
-                )
-                .key("act-rim"),
-            )
-            .hover_fill(theme::main_hover_top());
-    } else {
-        body = body
-            .child(
-                capsule_rim(body_w, h, theme::RADIUS_CAPSULE, top_a, border_a, scale)
-                    .key("act-rim"),
-            )
-            .hover_fill(if merged {
-                theme::accent().alpha(0.22)
-            } else {
-                theme::l3()
-            });
-    }
-
-    let body = body
-        .child(radial_light_slot(
-            spotlight_pos,
-            theme::RADIUS_CAPSULE,
-            scale,
-        ))
-        .child(content);
-
-    // Floating circular glass droplet (`GlassActionButton` signature gooey merge).
-    let drop_shadow = el()
-        .key("act-drop-shadow")
-        .absolute(drop_x, 2.0)
-        .size(drop_size, drop_size)
-        .radius(drop_size * 0.5)
-        .fill(shadow_col)
-        .opacity(drop_opacity)
-        .scale(drop_scale)
-        .reflow_motion(theme::spring_ui())
-        .scale_motion(theme::spring_ui())
-        .a11y_hidden();
-
-    let droplet = el()
-        .key("act-droplet")
-        .absolute(drop_x, 0.0)
-        .size(drop_size, drop_size)
-        .radius(drop_size * 0.5)
-        .fill(if variant == ButtonVariant::Main {
-            theme::main_top()
-        } else {
-            bg
-        })
-        .opacity(drop_opacity)
-        .scale(drop_scale)
-        .reflow_motion(theme::spring_ui())
-        .scale_motion(theme::spring_ui())
-        .center()
-        .child(capsule_rim(
-            drop_size,
-            drop_size,
-            drop_size * 0.5,
-            top_a,
-            border_a,
-            scale,
-        ))
-        .child(icon(idle_icon, fg_hex, 15.0, scale))
-        .a11y_hidden();
-
-    let body_shadow = el()
-        .key("act-body-shadow")
-        .absolute(0.0, 2.0)
-        .size(body_w, h)
-        .radius(theme::RADIUS_CAPSULE)
-        .fill(shadow_col)
-        .reflow_motion(theme::spring_ui())
-        .a11y_hidden();
-
-    el().key(key_str)
-        .role("button")
-        .label(label_str)
-        .focusable(true)
-        .size(total_w, h)
-        .reflow_motion(theme::spring_ui())
-        .press_scale(0.955)
-        .press_motion(theme::curve_press_down(), theme::spring_press_up())
-        .on_pointer_move_local(move |st: &mut S, ev: PointerEvent, _tx: &mut Tx| {
-            on_move(st, Some((ev.x, ev.y)));
-        })
-        .on_hover_change(move |st: &mut S, inside: bool, _tx: &mut Tx| {
-            if !inside {
-                on_leave(st, None);
-            }
-        })
-        .on_pressing_change(on_pressing)
-        .on_press(on_press)
-        .child(body_shadow)
-        .child(drop_shadow)
-        .child(body)
-        .child(droplet)
-}
-
 /// `UiSelect.qml` trigger — exact 210x34 capsule, leading icon, `chevronDown`, curved SDF rim,
 /// offset `y: +2` shadow, and live pointer-tracking radial spotlight (`radial_light.frag`).
 #[allow(clippy::too_many_arguments)]
@@ -1577,8 +1404,12 @@ pub fn ui_select_trigger<S: 'static>(
         .child(trig)
 }
 
+/// Maximum popup height before scrolling (`8` options + `5px` top/bottom padding).
+pub const SELECT_MAX_H: f32 = 8.0 * theme::CONTROL_HEIGHT + 10.0;
+
 /// Anchored floating Liquid Glass popup menu matching `UiSelect.qml` with a single sliding
-/// 3D `UiHighlight` drop following hover and keyboard cursor (`ArrowUp/Down`, `Home/End`, `Enter`).
+/// 3D `UiHighlight` drop following hover and keyboard cursor (`ArrowUp/Down`, `Home/End`, `Enter`),
+/// and auto-scrolling (`ensureCursorVisible`) when menus hold more than 8 options.
 #[allow(clippy::too_many_arguments)]
 pub fn ui_select_popup<S: 'static>(
     key: impl Into<String>,
@@ -1588,12 +1419,16 @@ pub fn ui_select_popup<S: 'static>(
     cursor_idx: Option<usize>,
     scale: f32,
     hair: f32,
+    on_scroll: impl Fn(&mut S, f32) + 'static,
     on_hover_opt: impl Fn(&mut S, usize) + Clone + 'static,
     on_close: impl Fn(&mut S) + 'static,
     on_pick: impl Fn(&mut S, usize) + Clone + 'static,
 ) -> El {
+    let key_str = key.into();
+    let scroll_key = format!("{key_str}-scroll");
     let pop_w = theme::SELECT_WIDTH.max(232.0);
-    let pop_h = options.len() as f32 * theme::CONTROL_HEIGHT + 10.0;
+    let content_h = options.len() as f32 * theme::CONTROL_HEIGHT + 10.0;
+    let pop_h = content_h.min(SELECT_MAX_H);
     let item_w = pop_w - 10.0;
     let active_idx = options
         .iter()
@@ -1604,13 +1439,7 @@ pub fn ui_select_popup<S: 'static>(
         .min(options.len().saturating_sub(1));
     let drop_y = 5.0 + drop_idx as f32 * theme::CONTROL_HEIGHT;
 
-    let mut list = col()
-        .key("select-list")
-        .w(pop_w)
-        .padding(5.0)
-        .gap(0.0)
-        .radius(theme::RADIUS_POPUP)
-        .clip_rounded(theme::RADIUS_POPUP);
+    let mut list = col().key("select-list").w(pop_w).padding(5.0).gap(0.0);
     for (i, (val, lbl)) in options.iter().enumerate() {
         let active = val == current_value;
         let pick_cb = on_pick.clone();
@@ -1659,8 +1488,28 @@ pub fn ui_select_popup<S: 'static>(
         ))
         .a11y_hidden();
 
+    let inner_stack = el().w(pop_w).h(content_h).child(sliding_drop).child(list);
+
+    let scroll_area = if content_h > pop_h + 0.5 {
+        el().key(scroll_key)
+            .size(pop_w, pop_h)
+            .radius(theme::RADIUS_POPUP)
+            .clip_rounded(theme::RADIUS_POPUP)
+            .scroll(rune::ScrollSpec::default())
+            .on_scroll_offset_state(move |st: &mut S, pos: rune::ScrollPos, _tx: &mut Tx| {
+                on_scroll(st, pos.offset[1]);
+            })
+            .child(inner_stack)
+    } else {
+        el().key(scroll_key)
+            .size(pop_w, pop_h)
+            .radius(theme::RADIUS_POPUP)
+            .clip_rounded(theme::RADIUS_POPUP)
+            .child(inner_stack)
+    };
+
     let popup_card = el()
-        .key(key.into())
+        .key(key_str)
         .size(pop_w, pop_h)
         .radius(theme::RADIUS_POPUP)
         .shadow(10.0, 22.0, theme::shadow_main())
@@ -1672,8 +1521,7 @@ pub fn ui_select_popup<S: 'static>(
             theme::RADIUS_POPUP,
             hair,
         ))
-        .child(sliding_drop)
-        .child(list)
+        .child(scroll_area)
         .child(liquid_glass_rim(pop_w, pop_h, theme::RADIUS_POPUP, scale));
 
     el().absolute(0.0, 0.0)

@@ -14,6 +14,15 @@ use crate::ui::controls::{
 use crate::ui::icons::IconName;
 
 const RETENTION_KEYS: [&str; 5] = ["forever", "1y", "3m", "1m", "1w"];
+pub const UI_LANG_KEYS: [&str; 3] = ["", "pt-BR", "en"];
+
+fn ui_lang_label(code: &str, t: &dyn Fn(&str) -> String) -> String {
+    match code {
+        "pt-BR" => t("uiLanguagePtBr"),
+        "en" => t("uiLanguageEn"),
+        _ => t("uiLanguageSystem"),
+    }
+}
 
 pub fn view(s: &AppState, win_w: f32, scale: f32, hair: f32, overlays: &mut Vec<El>) -> El {
     let t = |key: &str| s.tr.t(key);
@@ -64,6 +73,31 @@ pub fn view(s: &AppState, win_w: f32, scale: f32, hair: f32, overlays: &mut Vec<
         },
     );
 
+    let current_ui_lang =
+        crate::platform::i18n::normalize_override(&s.service.settings.ui_language);
+    let ui_lang_select = ui_select_trigger(
+        "settings-ui-lang-select",
+        ui_lang_label(&current_ui_lang, &t),
+        None,
+        s.settings_ui_lang_menu_open,
+        s.spot_for("settings-ui-lang-select"),
+        scale,
+        |st: &mut AppState, pos| st.set_spot("settings-ui-lang-select", pos),
+        |st: &mut AppState, tx: &mut Tx| {
+            tx.instant();
+            let next = !st.settings_ui_lang_menu_open;
+            st.settings_ui_lang_menu_open = next;
+            st.settings_mic_menu_open = false;
+            st.settings_ret_menu_open = false;
+            st.select_scroll_y = 0.0;
+            st.select_cursor = next.then(|| {
+                let norm =
+                    crate::platform::i18n::normalize_override(&st.service.settings.ui_language);
+                UI_LANG_KEYS.iter().position(|k| *k == norm).unwrap_or(0)
+            });
+        },
+    );
+
     let current_mic_label = s
         .service
         .microphones
@@ -85,14 +119,17 @@ pub fn view(s: &AppState, win_w: f32, scale: f32, hair: f32, overlays: &mut Vec<
             let next = !st.settings_mic_menu_open;
             st.settings_mic_menu_open = next;
             st.settings_ret_menu_open = false;
+            st.settings_ui_lang_menu_open = false;
+            st.select_scroll_y = 0.0;
             if next {
-                st.select_cursor = Some(
-                    st.service
-                        .microphones
-                        .iter()
-                        .position(|m| m.name == st.service.settings.microphone)
-                        .map_or(0, |i| i + 1),
-                );
+                let idx = st
+                    .service
+                    .microphones
+                    .iter()
+                    .position(|m| m.name == st.service.settings.microphone)
+                    .map_or(0, |i| i + 1);
+                st.select_cursor = Some(idx);
+                crate::app::ensure_select_cursor_visible(st, tx, "settings-mic-popup-scroll", idx);
                 if !st.is_demo {
                     st.service.refresh_microphones_async();
                 }
@@ -161,6 +198,8 @@ pub fn view(s: &AppState, win_w: f32, scale: f32, hair: f32, overlays: &mut Vec<
             let next = !st.settings_ret_menu_open;
             st.settings_ret_menu_open = next;
             st.settings_mic_menu_open = false;
+            st.settings_ui_lang_menu_open = false;
+            st.select_scroll_y = 0.0;
             st.select_cursor = next.then(|| {
                 RETENTION_KEYS
                     .iter()
@@ -186,6 +225,41 @@ pub fn view(s: &AppState, win_w: f32, scale: f32, hair: f32, overlays: &mut Vec<
         },
     );
 
+    if s.settings_ui_lang_menu_open {
+        let opts: Vec<(String, String)> = UI_LANG_KEYS
+            .iter()
+            .map(|k| ((*k).to_owned(), ui_lang_label(k, &t)))
+            .collect();
+        overlays.push(controls::ui_select_popup(
+            "settings-ui-lang-popup",
+            "settings-ui-lang-select",
+            &opts,
+            &current_ui_lang,
+            s.select_cursor,
+            scale,
+            hair,
+            |st: &mut AppState, y| st.select_scroll_y = y,
+            |st: &mut AppState, i| st.select_cursor = Some(i),
+            |st: &mut AppState| {
+                st.settings_ui_lang_menu_open = false;
+                st.select_cursor = None;
+                st.select_scroll_y = 0.0;
+            },
+            |st: &mut AppState, idx| {
+                if let Some(&next_val) = UI_LANG_KEYS.get(idx) {
+                    let owned = next_val.to_owned();
+                    let _ = st
+                        .service
+                        .update_settings(|cfg| cfg.ui_language = owned.clone());
+                    st.tr.reload_with_override(&owned);
+                }
+                st.settings_ui_lang_menu_open = false;
+                st.select_cursor = None;
+                st.select_scroll_y = 0.0;
+            },
+        ));
+    }
+
     if s.settings_mic_menu_open {
         let mut opts = vec![(String::new(), t("systemMicrophone"))];
         for m in &s.service.microphones {
@@ -200,10 +274,12 @@ pub fn view(s: &AppState, win_w: f32, scale: f32, hair: f32, overlays: &mut Vec<
             s.select_cursor,
             scale,
             hair,
+            |st: &mut AppState, y| st.select_scroll_y = y,
             |st: &mut AppState, i| st.select_cursor = Some(i),
             |st: &mut AppState| {
                 st.settings_mic_menu_open = false;
                 st.select_cursor = None;
+                st.select_scroll_y = 0.0;
             },
             move |st: &mut AppState, idx| {
                 if let Some(val) = values.get(idx) {
@@ -212,6 +288,7 @@ pub fn view(s: &AppState, win_w: f32, scale: f32, hair: f32, overlays: &mut Vec<
                 }
                 st.settings_mic_menu_open = false;
                 st.select_cursor = None;
+                st.select_scroll_y = 0.0;
             },
         ));
     }
@@ -229,10 +306,12 @@ pub fn view(s: &AppState, win_w: f32, scale: f32, hair: f32, overlays: &mut Vec<
             s.select_cursor,
             scale,
             hair,
+            |st: &mut AppState, y| st.select_scroll_y = y,
             |st: &mut AppState, i| st.select_cursor = Some(i),
             |st: &mut AppState| {
                 st.settings_ret_menu_open = false;
                 st.select_cursor = None;
+                st.select_scroll_y = 0.0;
             },
             |st: &mut AppState, idx| {
                 if let Some(&next_val) = RETENTION_KEYS.get(idx) {
@@ -248,6 +327,7 @@ pub fn view(s: &AppState, win_w: f32, scale: f32, hair: f32, overlays: &mut Vec<
                 }
                 st.settings_ret_menu_open = false;
                 st.select_cursor = None;
+                st.select_scroll_y = 0.0;
             },
         ));
     }
@@ -351,6 +431,12 @@ pub fn view(s: &AppState, win_w: f32, scale: f32, hair: f32, overlays: &mut Vec<
                 ),
                 ui_setting("row-live", &t("live"), Some(&t("liveHint")), live_switch),
                 ui_setting("row-position", &t("position"), None, pos_seg),
+                ui_setting(
+                    "row-ui-language",
+                    &t("uiLanguage"),
+                    Some(&t("uiLanguageHint")),
+                    ui_lang_select,
+                ),
             ],
             hair,
         ))

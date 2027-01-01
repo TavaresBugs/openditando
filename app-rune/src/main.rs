@@ -328,4 +328,47 @@ mod tests {
         // Visible rows should be small even with 1200 entries
         assert!(rt.find("home-search").is_some());
     }
+
+    #[test]
+    fn copy_agent_prompt_is_single_capsule_and_ui_lang_switches_live() {
+        let mut rt = Runtime::new(
+            AppState::new_demo(Page::Models),
+            view,
+            (940.0, 680.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("copy-agent-prompt").is_some());
+        assert!(rt.find("act-droplet").is_none());
+
+        let (sx, sy) = rt.find("nav-settings").expect("nav-settings");
+        rt.pointer_down(sx, sy);
+        rt.pointer_up(sx, sy);
+        rt.frame(0.0);
+        let (lx, ly) = rt
+            .find("settings-ui-lang-select")
+            .expect("settings-ui-lang-select");
+        rt.pointer_down(lx, ly);
+        rt.pointer_up(lx, ly);
+        rt.frame(0.0);
+        assert!(rt.state.settings_ui_lang_menu_open);
+
+        let mut tx = rune::Tx::default();
+        let ev = |k: rune::Key| rune::KeyEvent {
+            key: k,
+            mods: rune::Mods::default(),
+        };
+        assert!(app::on_unhandled_key(
+            &mut rt.state,
+            &ev(rune::Key::End),
+            &mut tx
+        ));
+        assert!(app::on_unhandled_key(
+            &mut rt.state,
+            &ev(rune::Key::Enter),
+            &mut tx
+        ));
+        assert_eq!(rt.state.service.settings.ui_language, "en");
+        assert_eq!(rt.state.tr.t("nav.settings"), "Settings");
+    }
 }
