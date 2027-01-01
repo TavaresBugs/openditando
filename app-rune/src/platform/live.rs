@@ -139,12 +139,141 @@ impl LiveWatcher {
     }
 }
 
+use std::io::{BufRead, BufReader};
+use std::os::unix::net::UnixStream;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+/// Listens to Hyprland's `.socket2.sock` event stream (matching `app/src/platform_linux.cpp:68-94`)
+/// with exponential reconnect backoff (`1s -> 2s -> ... -> 60s`). Emits a wakeup whenever
+/// `configreloaded>>` arrives so binds stay synchronized after external `hyprctl reload`.
+pub struct HyprEventListener {
+    reloaded: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+}
+
+impl HyprEventListener {
+    pub fn default_socket_path() -> Option<PathBuf> {
+        let runtime = std::env::var_os("XDG_RUNTIME_DIR")?;
+        let sig = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?;
+        if runtime.is_empty() || sig.is_empty() {
+            return None;
+        }
+        Some(
+            PathBuf::from(runtime)
+                .join("hypr")
+                .join(sig)
+                .join(".socket2.sock"),
+        )
+    }
+
+    pub fn start(socket_path: PathBuf, wake: Waker) -> Self {
+        let reloaded = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(AtomicBool::new(false));
+        let reloaded_t = Arc::clone(&reloaded);
+        let stop_t = Arc::clone(&stop);
+
+        std::thread::spawn(move || {
+            let mut backoff_ms = 1000u64;
+            while !stop_t.load(Ordering::Acquire) {
+                match UnixStream::connect(&socket_path) {
+                    Ok(stream) => {
+                        backoff_ms = 1000;
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                        let reader = BufReader::new(stream);
+                        for line in reader.lines() {
+                            if stop_t.load(Ordering::Acquire) {
+                                return;
+                            }
+                            match line {
+                                Ok(l) if l.starts_with("configreloaded>>") => {
+                                    reloaded_t.store(true, Ordering::Release);
+                                    wake();
+                                }
+                                Ok(_) => {}
+                                Err(ref e)
+                                    if e.kind() == std::io::ErrorKind::WouldBlock
+                                        || e.kind() == std::io::ErrorKind::TimedOut =>
+                                {
+                                    continue;
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        let slept = std::time::Instant::now();
+                        let target = Duration::from_millis(backoff_ms);
+                        while slept.elapsed() < target && !stop_t.load(Ordering::Acquire) {
+                            std::thread::sleep(Duration::from_millis(100));
+                        }
+                        backoff_ms = (backoff_ms * 2).min(60_000);
+                    }
+                }
+            }
+        });
+
+        Self { reloaded, stop }
+    }
+
+    pub fn take_reloaded(&self) -> bool {
+        self.reloaded.swap(false, Ordering::AcqRel)
+    }
+}
+
+impl Drop for HyprEventListener {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
+
+    #[test]
+    fn hypr_event_listener_detects_configreloaded() {
+        use std::io::Write;
+        use std::os::unix::net::UnixListener;
+
+        let sock =
+            std::env::temp_dir().join(format!("ditando-hypr-ev-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&sock);
+        let listener = UnixListener::bind(&sock).unwrap();
+
+        let woke = Arc::new(AtomicBool::new(false));
+        let woke_cb = Arc::clone(&woke);
+        let hl = HyprEventListener::start(
+            sock.clone(),
+            Arc::new(move || woke_cb.store(true, Ordering::Release)),
+        );
+
+        let (mut conn, _) = listener.accept().unwrap();
+        writeln!(conn, "activewindow>>foo,bar").unwrap();
+        writeln!(conn, "configreloaded>>").unwrap();
+        conn.flush().unwrap();
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        let mut saw = false;
+        while std::time::Instant::now() < deadline {
+            if hl.take_reloaded() {
+                saw = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(saw, "listener should detect configreloaded>>");
+        assert!(woke.load(Ordering::Acquire));
+
+        drop(hl);
+        drop(conn);
+        drop(listener);
+        let _ = std::fs::remove_file(&sock);
+    }
 
     #[test]
     fn watches_atomic_file_replacement_and_wakes() {

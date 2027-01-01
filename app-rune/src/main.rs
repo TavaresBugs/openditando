@@ -267,6 +267,55 @@ mod tests {
     }
 
     #[test]
+    fn select_popup_supports_keyboard_navigation() {
+        let mut rt = Runtime::new(
+            AppState::new_demo(Page::Settings),
+            view,
+            (940.0, 680.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let (mx, my) = rt.find("settings-mic-select").expect("settings-mic-select");
+        rt.pointer_down(mx, my);
+        rt.pointer_up(mx, my);
+        rt.frame(0.0);
+        assert!(rt.state.settings_mic_menu_open);
+        assert_eq!(rt.state.select_cursor, Some(1)); // shure_mv7 (index 1)
+
+        // Move Down -> index 2 (airpods), Home -> 0 (system), End -> 2 (airpods), Enter -> pick airpods
+        let mut tx = rune::Tx::default();
+        let ev = |k: rune::Key| rune::KeyEvent {
+            key: k,
+            mods: rune::Mods::default(),
+        };
+        assert!(app::on_unhandled_key(
+            &mut rt.state,
+            &ev(rune::Key::Down),
+            &mut tx
+        ));
+        assert_eq!(rt.state.select_cursor, Some(2));
+        assert!(app::on_unhandled_key(
+            &mut rt.state,
+            &ev(rune::Key::Home),
+            &mut tx
+        ));
+        assert_eq!(rt.state.select_cursor, Some(0));
+        assert!(app::on_unhandled_key(
+            &mut rt.state,
+            &ev(rune::Key::End),
+            &mut tx
+        ));
+        assert_eq!(rt.state.select_cursor, Some(2));
+        assert!(app::on_unhandled_key(
+            &mut rt.state,
+            &ev(rune::Key::Enter),
+            &mut tx
+        ));
+        assert!(!rt.state.settings_mic_menu_open);
+        assert_eq!(rt.state.service.settings.microphone, "airpods");
+    }
+
+    #[test]
     fn virtualizes_large_history_without_exploding_nodes() {
         let mut rt = Runtime::new(
             AppState::new_demo_large_history(1200),

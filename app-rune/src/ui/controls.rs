@@ -879,14 +879,35 @@ pub fn ui_icon_button<S: 'static>(
         .child(icon(ico, color_hex, 16.0, scale))
 }
 
-/// `UiButton.qml` (`copyAction: true`) — switches from `copy` icon to `check` accent feedback.
+/// `UiButton.qml` (`copyAction: true`) — switches from `copy` icon to `check` accent feedback
+/// with spring pop scale (`0.3 -> 1.15 -> 1.0`).
 pub fn ui_copy_icon_button<S: 'static>(
     key: impl Into<String>,
     label: impl Into<String>,
     copied: bool,
+    check_scale: f32,
     scale: f32,
     on_press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    let ico = icon(
+        if copied {
+            IconName::Check
+        } else {
+            IconName::Copy
+        },
+        if copied {
+            theme::HEX_ACCENT_INK
+        } else {
+            theme::HEX_TEXT_MUTED
+        },
+        16.0,
+        scale,
+    );
+    let ico_el = if copied {
+        el().size(16.0, 16.0).center().scale(check_scale).child(ico)
+    } else {
+        ico
+    };
     el().key(key.into())
         .role("button")
         .label(label)
@@ -898,20 +919,7 @@ pub fn ui_copy_icon_button<S: 'static>(
         .press_motion(theme::curve_press_down(), theme::spring_press_up())
         .center()
         .on_press(on_press)
-        .child(icon(
-            if copied {
-                IconName::Check
-            } else {
-                IconName::Copy
-            },
-            if copied {
-                theme::HEX_ACCENT_INK
-            } else {
-                theme::HEX_TEXT_MUTED
-            },
-            16.0,
-            scale,
-        ))
+        .child(ico_el)
 }
 
 /// `UiButton.qml` (`confirmInPlace: true`) — first click expands `trash` icon into
@@ -1097,7 +1105,7 @@ pub fn ui_download_capsule<S: 'static>(
     )
 }
 
-/// `UiDownload.qml` (bar mode): full-width resumable progress bar with status line + buttons.
+// `UiDownload.qml` (bar mode): full-width resumable progress bar with status line + buttons.
 #[allow(clippy::too_many_arguments)]
 pub fn ui_download_bar<S: 'static>(
     key: impl Into<String>,
@@ -1108,7 +1116,11 @@ pub fn ui_download_bar<S: 'static>(
     pause_label: String,
     resume_label: String,
     cancel_label: String,
+    action_spot: Option<(f32, f32)>,
+    cancel_spot: Option<(f32, f32)>,
     scale: f32,
+    on_action_spot: impl Fn(&mut S, Option<(f32, f32)>) + 'static,
+    on_cancel_spot: impl Fn(&mut S, Option<(f32, f32)>) + 'static,
     on_pause: impl Fn(&mut S) + 'static,
     on_resume: impl Fn(&mut S) + 'static,
     on_cancel: impl Fn(&mut S) + 'static,
@@ -1116,7 +1128,7 @@ pub fn ui_download_bar<S: 'static>(
     let key_str = key.into();
     let clamped = progress.clamp(0.0, 1.0) as f32;
     let action_btn = if paused {
-        ui_button(
+        ui_button_tx_spot(
             format!("{key_str}-resume"),
             resume_label,
             if can_resume {
@@ -1125,26 +1137,32 @@ pub fn ui_download_bar<S: 'static>(
                 ButtonVariant::Soft
             },
             can_resume,
+            action_spot,
             scale,
-            on_resume,
+            on_action_spot,
+            move |st: &mut S, _tx: &mut Tx| on_resume(st),
         )
     } else {
-        ui_button(
+        ui_button_tx_spot(
             format!("{key_str}-pause"),
             pause_label,
             ButtonVariant::Soft,
             true,
+            action_spot,
             scale,
-            on_pause,
+            on_action_spot,
+            move |st: &mut S, _tx: &mut Tx| on_pause(st),
         )
     };
-    let cancel_btn = ui_button(
+    let cancel_btn = ui_button_tx_spot(
         format!("{key_str}-cancel"),
         cancel_label,
         ButtonVariant::Danger,
         true,
+        cancel_spot,
         scale,
-        on_cancel,
+        on_cancel_spot,
+        move |st: &mut S, _tx: &mut Tx| on_cancel(st),
     );
 
     let bar_fill_color = if paused {
@@ -1560,21 +1578,33 @@ pub fn ui_select_trigger<S: 'static>(
         .child(trig)
 }
 
-/// Anchored floating Liquid Glass popup menu matching `UiSelect.qml`.
+/// Anchored floating Liquid Glass popup menu matching `UiSelect.qml` with a single sliding
+/// 3D `UiHighlight` drop following hover and keyboard cursor (`ArrowUp/Down`, `Home/End`, `Enter`).
 #[allow(clippy::too_many_arguments)]
 pub fn ui_select_popup<S: 'static>(
     key: impl Into<String>,
     trigger_key: &str,
     options: &[(String, String)],
     current_value: &str,
+    cursor_idx: Option<usize>,
     scale: f32,
     hair: f32,
+    on_hover_opt: impl Fn(&mut S, usize) + Clone + 'static,
     on_close: impl Fn(&mut S) + 'static,
     on_pick: impl Fn(&mut S, usize) + Clone + 'static,
 ) -> El {
     let pop_w = theme::SELECT_WIDTH.max(232.0);
     let pop_h = options.len() as f32 * theme::CONTROL_HEIGHT + 10.0;
     let item_w = pop_w - 10.0;
+    let active_idx = options
+        .iter()
+        .position(|(v, _)| v == current_value)
+        .unwrap_or(0);
+    let drop_idx = cursor_idx
+        .unwrap_or(active_idx)
+        .min(options.len().saturating_sub(1));
+    let drop_y = 5.0 + drop_idx as f32 * theme::CONTROL_HEIGHT;
+
     let mut list = col()
         .key("select-list")
         .w(pop_w)
@@ -1585,6 +1615,7 @@ pub fn ui_select_popup<S: 'static>(
     for (i, (val, lbl)) in options.iter().enumerate() {
         let active = val == current_value;
         let pick_cb = on_pick.clone();
+        let hover_cb = on_hover_opt.clone();
         let mut item = row()
             .key(format!("opt-{i}"))
             .w_full()
@@ -1593,21 +1624,13 @@ pub fn ui_select_popup<S: 'static>(
             .gap(12.0)
             .radius(theme::RADIUS_SELECT_ITEM)
             .clip_rounded(theme::RADIUS_SELECT_ITEM)
-            .hover_fill(if active {
-                Color::TRANSPARENT
-            } else {
-                theme::select_hover_bg()
-            })
             .center_y()
+            .on_hover_change(move |st: &mut S, inside: bool, _tx: &mut Tx| {
+                if inside {
+                    hover_cb(st, i);
+                }
+            })
             .on_press(move |st: &mut S| pick_cb(st, i));
-        if active {
-            item = item.child(select_highlight_3d(
-                item_w,
-                theme::CONTROL_HEIGHT,
-                theme::RADIUS_SELECT_ITEM,
-                scale,
-            ));
-        }
         item = item.child(
             text(lbl.clone())
                 .font(theme::font_body())
@@ -1623,6 +1646,20 @@ pub fn ui_select_popup<S: 'static>(
         list = list.child(item);
     }
 
+    // Single sliding 3D glass pill (`UiHighlight`) gliding between options on hover & arrows.
+    let sliding_drop = el()
+        .key("select-hover-drop")
+        .absolute(5.0, drop_y)
+        .size(item_w, theme::CONTROL_HEIGHT)
+        .reflow_motion(theme::spring_ui())
+        .child(select_highlight_3d(
+            item_w,
+            theme::CONTROL_HEIGHT,
+            theme::RADIUS_SELECT_ITEM,
+            scale,
+        ))
+        .a11y_hidden();
+
     let popup_card = el()
         .key(key.into())
         .size(pop_w, pop_h)
@@ -1636,6 +1673,7 @@ pub fn ui_select_popup<S: 'static>(
             theme::RADIUS_POPUP,
             hair,
         ))
+        .child(sliding_drop)
         .child(list)
         .child(liquid_glass_rim(pop_w, pop_h, theme::RADIUS_POPUP, scale));
 
@@ -1782,7 +1820,7 @@ pub fn ui_search<S: 'static>(
 }
 
 /// `UiField.qml` (action variant) — exact 46px long capsule with focus halo, border focus,
-/// embedded `main` button inside, and `Enter` submit / `Escape` cancel support.
+/// `max_len` cap, embedded spotlighted `main` button inside, and `Enter`/`Escape` support.
 #[allow(clippy::too_many_arguments)]
 pub fn ui_action_field<S: 'static>(
     key: impl Into<String>,
@@ -1791,11 +1829,14 @@ pub fn ui_action_field<S: 'static>(
     action_label: String,
     action_enabled: bool,
     focused: bool,
+    max_len: Option<usize>,
+    action_spot: Option<(f32, f32)>,
     k: &Kit,
     scale: f32,
     hair: f32,
     on_edit: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static,
     on_focus: impl Fn(&mut S, bool, &mut Tx) + 'static,
+    on_action_spot: impl Fn(&mut S, Option<(f32, f32)>) + 'static,
     on_action: impl Fn(&mut S) + Clone + 'static,
     on_escape: impl Fn(&mut S) + 'static,
 ) -> El {
@@ -1803,7 +1844,7 @@ pub fn ui_action_field<S: 'static>(
     let on_enter = on_action.clone();
     let mut input_kit = k.clone();
     input_kit.c.bg_base = Color::TRANSPARENT;
-    let input = TextInput::new(edit)
+    let mut input = TextInput::new(edit)
         .plain()
         .placeholder(placeholder)
         .on_edit(on_edit)
@@ -1820,6 +1861,9 @@ pub fn ui_action_field<S: 'static>(
         })
         .build(&input_kit)
         .key(format!("{key_str}-input"));
+    if let Some(limit) = max_len {
+        input = input.max_len(limit);
+    }
 
     let mut row_el = row()
         .key(key_str.clone())
@@ -1847,13 +1891,16 @@ pub fn ui_action_field<S: 'static>(
         .child(el().grow(1.0).min_w(0.0).child(input));
 
     if !action_label.is_empty() {
-        row_el = row_el.child(ui_button(
+        row_el = row_el.child(ui_button_spot(
             format!("{key_str}-btn"),
             action_label,
+            None,
             ButtonVariant::Main,
             action_enabled,
+            action_spot,
             scale,
-            on_action,
+            on_action_spot,
+            move |st: &mut S, _tx: &mut Tx| on_action(st),
         ));
     }
 
@@ -2122,6 +2169,32 @@ pub fn ui_button_tx<S: 'static>(
         .child(btn)
 }
 
+/// Variant of `ui_button` whose press handler receives `&mut Tx` (e.g. shortcut inhibit control)
+/// with live pointer-tracking radial spotlight (`radial_light.frag`).
+#[allow(clippy::too_many_arguments)]
+pub fn ui_button_tx_spot<S: 'static>(
+    key: impl Into<String>,
+    label: impl Into<String>,
+    variant: ButtonVariant,
+    enabled: bool,
+    spotlight_pos: Option<(f32, f32)>,
+    scale: f32,
+    on_spot: impl Fn(&mut S, Option<(f32, f32)>) + 'static,
+    on_press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    ui_button_spot(
+        key,
+        label,
+        None,
+        variant,
+        enabled,
+        spotlight_pos,
+        scale,
+        on_spot,
+        on_press,
+    )
+}
+
 /// Anchored floating Liquid Glass shortcut recorder popover matching `ShortcutControl.qml`
 /// and `liquidglass.onemorethink.dev/docs` (optical Fresnel rim, dark outer hairline, squircle).
 #[allow(clippy::too_many_arguments)]
@@ -2136,8 +2209,12 @@ pub fn ui_shortcut_popover<S: 'static>(
     cancel_label: String,
     save_label: String,
     measured_size: (f32, f32),
+    cancel_spot: Option<(f32, f32)>,
+    save_spot: Option<(f32, f32)>,
     scale: f32,
     hair: f32,
+    on_cancel_spot: impl Fn(&mut S, Option<(f32, f32)>) + 'static,
+    on_save_spot: impl Fn(&mut S, Option<(f32, f32)>) + 'static,
     on_layout: impl Fn(&mut S, [f32; 4]) + 'static,
     on_backdrop: impl Fn(&mut S, &mut Tx) + 'static,
     on_cancel: impl Fn(&mut S, &mut Tx) + 'static,
@@ -2210,20 +2287,24 @@ pub fn ui_shortcut_popover<S: 'static>(
             .w_full()
             .gap(8.0)
             .center()
-            .child(ui_button_tx(
+            .child(ui_button_tx_spot(
                 "shortcut-cancel",
                 cancel_label,
                 ButtonVariant::Soft,
                 true,
+                cancel_spot,
                 scale,
+                on_cancel_spot,
                 on_cancel,
             ))
-            .child(ui_button_tx(
+            .child(ui_button_tx_spot(
                 "shortcut-save",
                 save_label,
                 ButtonVariant::Main,
                 can_save,
+                save_spot,
                 scale,
+                on_save_spot,
                 on_save,
             )),
     );
@@ -2263,8 +2344,12 @@ pub fn ui_confirm_dialog<S: 'static>(
     confirm_label: String,
     window_width: f32,
     measured_size: (f32, f32),
+    cancel_spot: Option<(f32, f32)>,
+    confirm_spot: Option<(f32, f32)>,
     scale: f32,
     hair: f32,
+    on_cancel_spot: impl Fn(&mut S, Option<(f32, f32)>) + 'static,
+    on_confirm_spot: impl Fn(&mut S, Option<(f32, f32)>) + 'static,
     on_layout: impl Fn(&mut S, [f32; 4]) + 'static,
     on_cancel: impl Fn(&mut S) + 'static,
     on_confirm: impl Fn(&mut S) + 'static,
@@ -2311,21 +2396,25 @@ pub fn ui_confirm_dialog<S: 'static>(
                         .pt(6.0)
                         .gap(8.0)
                         .child(el().grow(1.0))
-                        .child(ui_button(
+                        .child(ui_button_tx_spot(
                             cancel_key,
                             cancel_label,
                             ButtonVariant::Soft,
                             true,
+                            cancel_spot,
                             scale,
-                            on_cancel,
+                            on_cancel_spot,
+                            move |st: &mut S, _tx: &mut Tx| on_cancel(st),
                         ))
-                        .child(ui_button(
+                        .child(ui_button_tx_spot(
                             confirm_key,
                             confirm_label,
                             ButtonVariant::Danger,
                             true,
+                            confirm_spot,
                             scale,
-                            on_confirm,
+                            on_confirm_spot,
+                            move |st: &mut S, _tx: &mut Tx| on_confirm(st),
                         )),
                 ),
         )

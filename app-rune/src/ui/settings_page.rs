@@ -85,8 +85,19 @@ pub fn view(s: &AppState, win_w: f32, scale: f32, hair: f32, overlays: &mut Vec<
             let next = !st.settings_mic_menu_open;
             st.settings_mic_menu_open = next;
             st.settings_ret_menu_open = false;
-            if next && !st.is_demo {
-                st.service.refresh_microphones_async();
+            if next {
+                st.select_cursor = Some(
+                    st.service
+                        .microphones
+                        .iter()
+                        .position(|m| m.name == st.service.settings.microphone)
+                        .map_or(0, |i| i + 1),
+                );
+                if !st.is_demo {
+                    st.service.refresh_microphones_async();
+                }
+            } else {
+                st.select_cursor = None;
             }
         },
     );
@@ -147,8 +158,15 @@ pub fn view(s: &AppState, win_w: f32, scale: f32, hair: f32, overlays: &mut Vec<
         |st: &mut AppState, pos| st.set_spot("retention-select", pos),
         |st: &mut AppState, tx: &mut Tx| {
             tx.instant();
-            st.settings_ret_menu_open = !st.settings_ret_menu_open;
+            let next = !st.settings_ret_menu_open;
+            st.settings_ret_menu_open = next;
             st.settings_mic_menu_open = false;
+            st.select_cursor = next.then(|| {
+                RETENTION_KEYS
+                    .iter()
+                    .position(|k| *k == st.service.settings.history_retention)
+                    .unwrap_or(0)
+            });
         },
     );
 
@@ -179,15 +197,21 @@ pub fn view(s: &AppState, win_w: f32, scale: f32, hair: f32, overlays: &mut Vec<
             "settings-mic-select",
             &opts,
             &s.service.settings.microphone,
+            s.select_cursor,
             scale,
             hair,
-            |st: &mut AppState| st.settings_mic_menu_open = false,
+            |st: &mut AppState, i| st.select_cursor = Some(i),
+            |st: &mut AppState| {
+                st.settings_mic_menu_open = false;
+                st.select_cursor = None;
+            },
             move |st: &mut AppState, idx| {
                 if let Some(val) = values.get(idx) {
                     let v = val.clone();
                     let _ = st.service.update_settings(|cfg| cfg.microphone = v.clone());
                 }
                 st.settings_mic_menu_open = false;
+                st.select_cursor = None;
             },
         ));
     }
@@ -202,9 +226,14 @@ pub fn view(s: &AppState, win_w: f32, scale: f32, hair: f32, overlays: &mut Vec<
             "retention-select",
             &opts,
             current_ret_key,
+            s.select_cursor,
             scale,
             hair,
-            |st: &mut AppState| st.settings_ret_menu_open = false,
+            |st: &mut AppState, i| st.select_cursor = Some(i),
+            |st: &mut AppState| {
+                st.settings_ret_menu_open = false;
+                st.select_cursor = None;
+            },
             |st: &mut AppState, idx| {
                 if let Some(&next_val) = RETENTION_KEYS.get(idx) {
                     if next_val != st.service.settings.history_retention {
@@ -218,6 +247,7 @@ pub fn view(s: &AppState, win_w: f32, scale: f32, hair: f32, overlays: &mut Vec<
                     }
                 }
                 st.settings_ret_menu_open = false;
+                st.select_cursor = None;
             },
         ));
     }
@@ -233,8 +263,12 @@ pub fn view(s: &AppState, win_w: f32, scale: f32, hair: f32, overlays: &mut Vec<
             t("clearHistory"),
             s.window_width.min(win_w),
             s.confirm_dialog_size,
+            s.spot_for("cancel-clear"),
+            s.spot_for("confirm-clear"),
             scale,
             hair,
+            |st: &mut AppState, pos| st.set_spot("cancel-clear", pos),
+            |st: &mut AppState, pos| st.set_spot("confirm-clear", pos),
             |st: &mut AppState, rect: [f32; 4]| {
                 if rect[2] > 10.0
                     && rect[3] > 10.0
@@ -269,8 +303,12 @@ pub fn view(s: &AppState, win_w: f32, scale: f32, hair: f32, overlays: &mut Vec<
             t("retentionConfirmAction"),
             s.window_width.min(win_w),
             s.confirm_dialog_size,
+            s.spot_for("cancel-retention"),
+            s.spot_for("confirm-retention"),
             scale,
             hair,
+            |st: &mut AppState, pos| st.set_spot("cancel-retention", pos),
+            |st: &mut AppState, pos| st.set_spot("confirm-retention", pos),
             |st: &mut AppState, rect: [f32; 4]| {
                 if rect[2] > 10.0
                     && rect[3] > 10.0

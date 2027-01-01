@@ -10,7 +10,7 @@ use rune_kit::SelectState;
 use crate::logic::{DayStats, HistoryEntry, WordEntry};
 use crate::platform::desktop;
 use crate::platform::i18n::Translator;
-use crate::platform::live::{LiveWatcher, WatchKind, WatchTargets};
+use crate::platform::live::{HyprEventListener, LiveWatcher, WatchKind, WatchTargets};
 use crate::platform::microphones::Microphone;
 use crate::platform::single_instance::SingleInstance;
 use crate::service::{
@@ -67,6 +67,7 @@ pub struct AppState {
 
     // Live runtime handles (not active in demo / headless snapshot mode)
     pub live_watcher: Option<LiveWatcher>,
+    pub hypr_listener: Option<HyprEventListener>,
     pub single_instance: Option<SingleInstance>,
 
     // UI transient state
@@ -129,6 +130,16 @@ pub struct AppState {
     // Active pressed copy/action button (`GlassActionButton` droplet merge)
     pub pressed_action_btn: bool,
 
+    // `UiSelect` keyboard & sliding hover cursor (`UiSelect.qml:181-243`)
+    pub select_cursor: Option<usize>,
+
+    // `HomePage.qml:115-120` `holdTop()` scroll anchoring on resize
+    pub home_scroll_y: f32,
+    pub home_hold_top_pending: bool,
+
+    // `UiButton.qml:155-158` checkmark pop scale animation (`0.3 -> 1.15 -> 1.0`, 320ms)
+    pub copy_pop_start: Option<f64>,
+
     // Elastic segmented highlight (`UiHighlight` lead/lag "a gota")
     pub seg_from_idx: usize,
     pub seg_to_idx: usize,
@@ -165,6 +176,7 @@ impl AppState {
             now_s: 0.0,
             is_demo,
             live_watcher: None,
+            hypr_listener: None,
             single_instance: None,
             window_width: 940.0,
             hovered_nav: None,
@@ -214,6 +226,10 @@ impl AppState {
             pressed_switch: None,
             focused_field: None,
             pressed_action_btn: false,
+            select_cursor: None,
+            home_scroll_y: 0.0,
+            home_hold_top_pending: false,
+            copy_pop_start: None,
             seg_from_idx: seg_idx,
             seg_to_idx: seg_idx,
             seg_anim_start: None,
@@ -563,7 +579,24 @@ impl AppState {
         }
         self.copied_key = Some(key);
         self.copied_deadline = Some(self.now_s + 1.3);
-        tx.wake_after(Duration::from_millis(1300));
+        self.copy_pop_start = Some(self.now_s);
+        tx.wake_after(Duration::from_millis(16));
+    }
+
+    /// Exact checkmark pop curve from `UiButton.qml:155-158`: `0.3 -> 1.15 -> 1.0` (320ms OutCubic).
+    pub fn copy_check_scale(&self) -> f32 {
+        let Some(start_s) = self.copy_pop_start else {
+            return 1.0;
+        };
+        let elapsed = (self.now_s - start_s).max(0.0) as f32;
+        let out_cubic = |t: f32| 1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3);
+        if elapsed < 0.17 {
+            0.3 + (1.15 - 0.3) * out_cubic(elapsed / 0.17)
+        } else if elapsed < 0.32 {
+            1.15 + (1.0 - 1.15) * out_cubic((elapsed - 0.17) / 0.15)
+        } else {
+            1.0
+        }
     }
 
     pub fn set_shortcut_feedback(&mut self, text: String, is_error: bool, tx: &mut Tx) {
@@ -577,6 +610,7 @@ impl AppState {
         self.settings_mic_menu_open = false;
         self.settings_ret_menu_open = false;
         self.home_mic_menu_open = false;
+        self.select_cursor = None;
         if self.recording_shortcut {
             self.recording_shortcut = false;
             self.captured_shortcut_keys.clear();
@@ -657,7 +691,10 @@ pub fn setup(s: &mut AppState, waker: Waker) {
         packs_dir: s.service.paths.packs_dir.clone(),
         language_file: s.tr.language_file().to_path_buf(),
     };
-    s.live_watcher = LiveWatcher::start(targets, waker);
+    s.live_watcher = LiveWatcher::start(targets, waker.clone());
+    if let Some(hypr_sock) = HyprEventListener::default_socket_path() {
+        s.hypr_listener = Some(HyprEventListener::start(hypr_sock, waker));
+    }
     s.service.refresh_all_async();
 }
 
@@ -672,6 +709,23 @@ pub fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         } else {
             tx.wake_after(Duration::from_millis(16));
         }
+        dirty = true;
+    }
+
+    // 1b. Copy checkmark pop animation tick (`UiButton.qml:155-158`)
+    if let Some(start_s) = s.copy_pop_start {
+        if now - start_s >= 0.32 {
+            s.copy_pop_start = None;
+        } else {
+            tx.wake_after(Duration::from_millis(16));
+        }
+        dirty = true;
+    }
+
+    // 1c. `HomePage.qml:115-120` `holdTop()` after window resize when already scrolled to top
+    if s.home_hold_top_pending {
+        s.home_hold_top_pending = false;
+        tx.scroll_to_instant("home-scroll", 0.0, 0.0);
         dirty = true;
     }
 
@@ -773,6 +827,14 @@ pub fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         }
     }
 
+    // 4b. Hyprland `.socket2.sock` `configreloaded>>` listener
+    if let Some(hl) = s.hypr_listener.as_ref() {
+        if hl.take_reloaded() {
+            s.service.refresh_binds_async();
+            dirty = true;
+        }
+    }
+
     // 5. Async background processes (downloads, models, binds, microphones)
     let outcome = s.service.poll_processes();
     if outcome.changed {
@@ -804,6 +866,98 @@ pub fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
 }
 
 pub fn on_unhandled_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    // `UiSelect.qml:229-243`: full keyboard navigation when any select popup is open.
+    if s.home_mic_menu_open || s.settings_mic_menu_open {
+        let len = s.service.microphones.len() + 1;
+        match &ev.key {
+            Key::Escape => {
+                s.close_popups(tx);
+                return true;
+            }
+            Key::Down => {
+                let next = s.select_cursor.map_or(0, |c| (c + 1) % len);
+                s.select_cursor = Some(next);
+                return true;
+            }
+            Key::Up => {
+                let next = s.select_cursor.map_or(len - 1, |c| (c + len - 1) % len);
+                s.select_cursor = Some(next);
+                return true;
+            }
+            Key::Home => {
+                s.select_cursor = Some(0);
+                return true;
+            }
+            Key::End => {
+                s.select_cursor = Some(len - 1);
+                return true;
+            }
+            Key::Enter | Key::Text(_)
+                if matches!(&ev.key, Key::Enter) || matches!(&ev.key, Key::Text(t) if t == " ") =>
+            {
+                let idx = s.select_cursor.unwrap_or(0).min(len - 1);
+                let val = if idx == 0 {
+                    String::new()
+                } else {
+                    s.service
+                        .microphones
+                        .get(idx - 1)
+                        .map(|m| m.name.clone())
+                        .unwrap_or_default()
+                };
+                let _ = s.service.update_settings(|cfg| cfg.microphone = val);
+                s.close_popups(tx);
+                return true;
+            }
+            _ => {}
+        }
+    } else if s.settings_ret_menu_open {
+        const RET_KEYS: [&str; 5] = ["forever", "1y", "3m", "1m", "1w"];
+        let len = RET_KEYS.len();
+        match &ev.key {
+            Key::Escape => {
+                s.close_popups(tx);
+                return true;
+            }
+            Key::Down => {
+                let next = s.select_cursor.map_or(0, |c| (c + 1) % len);
+                s.select_cursor = Some(next);
+                return true;
+            }
+            Key::Up => {
+                let next = s.select_cursor.map_or(len - 1, |c| (c + len - 1) % len);
+                s.select_cursor = Some(next);
+                return true;
+            }
+            Key::Home => {
+                s.select_cursor = Some(0);
+                return true;
+            }
+            Key::End => {
+                s.select_cursor = Some(len - 1);
+                return true;
+            }
+            Key::Enter | Key::Text(_)
+                if matches!(&ev.key, Key::Enter) || matches!(&ev.key, Key::Text(t) if t == " ") =>
+            {
+                let idx = s.select_cursor.unwrap_or(0).min(len - 1);
+                let next_val = RET_KEYS[idx];
+                if next_val != s.service.settings.history_retention {
+                    let expired =
+                        crate::logic::count_expired_history(&s.service.history, next_val, s.now_ms);
+                    if expired > 0 {
+                        s.pending_retention = Some((next_val.to_owned(), expired));
+                    } else {
+                        let _ = s.service.apply_retention(next_val, s.now_ms);
+                    }
+                }
+                s.close_popups(tx);
+                return true;
+            }
+            _ => {}
+        }
+    }
+
     if ev.key == Key::Escape {
         if s.recording_shortcut
             || s.settings_mic_menu_open
@@ -1123,8 +1277,12 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             t("cancel"),
             save_label,
             s.shortcut_popover_size,
+            s.spot_for("shortcut-cancel"),
+            s.spot_for("shortcut-save"),
             scale,
             hair,
+            |st: &mut AppState, pos| st.set_spot("shortcut-cancel", pos),
+            |st: &mut AppState, pos| st.set_spot("shortcut-save", pos),
             |st: &mut AppState, rect: [f32; 4]| {
                 if rect[2] > 10.0
                     && rect[3] > 10.0
@@ -1161,6 +1319,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .fill(theme::bg())
         .on_layout(|st: &mut AppState, rect: [f32; 4]| {
             if rect[2] > 120.0 && (st.window_width - rect[2]).abs() > 1.0 {
+                if st.page == Page::Home && st.home_scroll_y <= 1.0 {
+                    st.home_hold_top_pending = true;
+                }
                 st.window_width = rect[2];
                 let est = st.content_width();
                 if (st.heatmap_width - est).abs() > 1.5 {

@@ -60,6 +60,8 @@ pub fn view(s: &AppState, win_w: f32, k: &Kit, scale: f32, hair: f32) -> El {
         },
         can_save,
         s.focused_field.as_deref() == Some("word-input"),
+        Some(60),
+        s.spot_for("word-input-btn"),
         k,
         scale,
         hair,
@@ -74,6 +76,7 @@ pub fn view(s: &AppState, win_w: f32, k: &Kit, scale: f32, hair: f32) -> El {
                 st.focused_field = None;
             }
         },
+        |st: &mut AppState, pos| st.set_spot("word-input-btn", pos),
         submit_word,
         reset_form,
     );
@@ -126,7 +129,8 @@ pub fn view(s: &AppState, win_w: f32, k: &Kit, scale: f32, hair: f32) -> El {
                 false
             })
             .build(&input_kit)
-            .key("heard-input");
+            .key("heard-input")
+            .max_len(200);
 
         content = content.child(el().h(10.0)).child(
             col()

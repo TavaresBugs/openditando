@@ -28,6 +28,7 @@ fn build_history_row(
     dec: &str,
 ) -> El {
     let fmt_int = |v: f64| logic::format_number(v, None, grp, dec);
+    let copy_scale = s.copy_check_scale();
     match row_item {
         FlatHistoryRow::Day { key, label } => text(label.clone())
             .key(key.clone())
@@ -103,6 +104,7 @@ fn build_history_row(
                                 format!("copy-{key}"),
                                 t(if copied { "copied" } else { "copy" }),
                                 copied,
+                                if copied { copy_scale } else { 1.0 },
                                 scale,
                                 move |st: &mut AppState, tx: &mut Tx| {
                                     st.mark_copied(copy_id.clone(), &copy_text, tx);
@@ -239,8 +241,19 @@ pub fn view(
             tx.instant();
             let next = !st.home_mic_menu_open;
             st.home_mic_menu_open = next;
-            if next && !st.is_demo {
-                st.service.refresh_microphones_async();
+            if next {
+                st.select_cursor = Some(
+                    st.service
+                        .microphones
+                        .iter()
+                        .position(|m| m.name == st.service.settings.microphone)
+                        .map_or(0, |i| i + 1),
+                );
+                if !st.is_demo {
+                    st.service.refresh_microphones_async();
+                }
+            } else {
+                st.select_cursor = None;
             }
         },
     );
@@ -256,15 +269,21 @@ pub fn view(
             "home-mic-select",
             &opts,
             &s.service.settings.microphone,
+            s.select_cursor,
             scale,
             hair,
-            |st: &mut AppState| st.home_mic_menu_open = false,
+            |st: &mut AppState, i| st.select_cursor = Some(i),
+            |st: &mut AppState| {
+                st.home_mic_menu_open = false;
+                st.select_cursor = None;
+            },
             move |st: &mut AppState, idx| {
                 if let Some(val) = values.get(idx) {
                     let v = val.clone();
                     let _ = st.service.update_settings(|cfg| cfg.microphone = v.clone());
                 }
                 st.home_mic_menu_open = false;
+                st.select_cursor = None;
             },
         ));
     }
@@ -488,7 +507,11 @@ pub fn view(
                     t("pause"),
                     t("resume"),
                     t("cancel"),
+                    s.spot_for("first-use-progress-action"),
+                    s.spot_for("first-use-progress-cancel"),
                     scale,
+                    |st: &mut AppState, pos| st.set_spot("first-use-progress-action", pos),
+                    |st: &mut AppState, pos| st.set_spot("first-use-progress-cancel", pos),
                     |st: &mut AppState| st.service.pause_download(),
                     move |st: &mut AppState| st.service.resume_download(&file_res, Some(&code_res)),
                     move |st: &mut AppState| st.service.cancel_download(&file_can),
@@ -566,9 +589,13 @@ pub fn view(
     }
 
     col()
+        .key("home-scroll")
         .w_full()
         .h_full()
         .min_h(0.0)
         .scroll(ScrollSpec::default())
+        .on_scroll_offset_state(|st: &mut AppState, pos: rune::ScrollPos, _tx: &mut Tx| {
+            st.home_scroll_y = pos.offset[1];
+        })
         .child(content)
 }

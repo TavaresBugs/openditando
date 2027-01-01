@@ -562,6 +562,8 @@ pub fn view(s: &AppState, win_w: f32, k: &Kit, scale: f32, hair: f32) -> El {
         },
         can_add,
         s.focused_field.as_deref() == Some("model-target-input"),
+        None,
+        s.spot_for("model-target-input-btn"),
         k,
         scale,
         hair,
@@ -576,6 +578,7 @@ pub fn view(s: &AppState, win_w: f32, k: &Kit, scale: f32, hair: f32) -> El {
                 st.focused_field = None;
             }
         },
+        |st: &mut AppState, pos| st.set_spot("model-target-input-btn", pos),
         submit_model_recipe,
         |st: &mut AppState| {
             st.model_target_input.clear();
@@ -730,7 +733,11 @@ pub fn view(s: &AppState, win_w: f32, k: &Kit, scale: f32, hair: f32) -> El {
             t("pause"),
             t("resume"),
             t("cancel"),
+            s.spot_for("model-download-progress-action"),
+            s.spot_for("model-download-progress-cancel"),
             scale,
+            |st: &mut AppState, pos| st.set_spot("model-download-progress-action", pos),
+            |st: &mut AppState, pos| st.set_spot("model-download-progress-cancel", pos),
             |st: &mut AppState| st.service.pause_model_download(),
             |st: &mut AppState| st.service.resume_model_download(),
             |st: &mut AppState| st.service.cancel_model_download(),
