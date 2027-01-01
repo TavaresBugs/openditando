@@ -1,87 +1,101 @@
+<div align="center">
+
+<img src="docs/images/logo.svg" alt="OpenDitando — offline voice dictation for Omarchy" width="680" />
+
+[![Built with Rust](https://img.shields.io/badge/built%20with-Rust-orange?style=flat)](app-rune/Cargo.toml)
+[![Runs on Omarchy](https://img.shields.io/badge/runs%20on-Omarchy-1a1b26?style=flat)](#quick-start)
+[![Speech engine: TinyASR](https://img.shields.io/badge/speech%20engine-TinyASR-6E56CF?style=flat)](THIRD-PARTY.md)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat)](LICENSE)
+
+</div>
+
 # OpenDitando
 
-Ditado offline para o Omarchy: um balão pequeno mostra a voz e as palavras enquanto você fala, e o
-texto entra onde o cursor está.
+Press a shortcut, speak, and the text is typed where your cursor is. A small balloon shows your voice and the words as
+they come. Speech is recognized on your processor: no account, no API key, and with the default engine your voice does
+not leave the computer.
 
-- `engine/`: o motor de reconhecimento de voz em Rust. Usa o [TinyASR](https://github.com/dkaraush/tinyasr) (Apache-2.0,
-  cópia em `engine/vendor/tinyasr`), roda só no processador e só existe enquanto você dita.
-- `app-rune/`: o aplicativo desktop nativo (`openditando`) em **Rust + Rune** (Vulkan/Wayland), com histórico,
-  heatmap responsivo, palavras, modelos, seletor de idioma (`Sistema` / `Português (Brasil)` / `English`, padrão
-  de fábrica `en` fora de `pt-BR`), controles de janela opcionais (CSD `— □ ×`) e configurações.
-- `plugin/`: o balão, o ícone da barra e o painel rápido para o Omarchy (Quickshell/QML, sem symlinks).
-- `shared/`: assets compartilhados (`i18n/`, `fonts/` e `desktop/`).
-- `packaging/`: pacote Arch/Omarchy (`PKGBUILD`), instalador do plugin e scripts `.deb`/`.AppImage`.
-- `./install.sh` compila e instala o motor + app Rune + plugin do Omarchy (`./install.sh remove` remove).
-- `./try.sh` abre só o balão, sem instalar.
+![The balloon at the bottom of the screen: a sound wave, then the dictated words appear, grey while being heard and white once written](docs/images/balloon.gif)
 
-No balão: a vassoura apaga a última frase (cada pausa fecha uma) e, segurando 1 segundo, apaga todas; a
-gravação continua. O X e o Esc descartam tudo e fecham. O botão laranja, o Enter e o
-atalho param e escrevem.
+![Press the shortcut and speak, PipeWire records, the local engine writes each phrase, and the text goes to your cursor](docs/images/overview.svg)
 
-Comandos: `omarchy-shell ditando toggle`, `stop`, `erase`, `eraseAll`, `cancel`, `state`, `window`, ou `openditando [home|words|models|languages|settings]`.
+One shortcut, text at your cursor. See [how it is built](#architecture).
 
-## Usar outro modelo
+## Quick start
 
-O TinyASR, do Telegram, vem de fábrica e já basta para começar. Para somar outro: abra o OpenDitando
-na página **Modelos** (ou painel > Modelo). Cada modelo vira um arquivo JSON em
-`~/.config/ditando/models/`, que pode ser copiado para outra pessoa (tire a `key` antes).
+Needs [Omarchy](https://omarchy.org) (Hyprland and its shell), PipeWire, a GPU with Vulkan for the window,
+[Rust](https://rustup.rs) and `rsync`. Building also needs the development files of ALSA, Wayland, xkbcommon, Vulkan,
+Fontconfig, FreeType and D-Bus.
 
-### Pedir para o Seu Agente
-
-Se você usa um agente de código neste computador, ele pode configurar e testar um modelo para você: abra **Modelos > Copiar Pedido para o Agente** e cole no chat, ou peça para o agente rodar `ditando guide`. Assim que ele adicionar o arquivo em `~/.config/ditando/models/`, o OpenDitando já mostra o modelo sem precisar reabrir a janela.
-
-### Descobrir o que já existe neste computador
-
-`ditando find-models` lista em JSON o que já está disponível, sem rodar nada pesado:
-
-- servidores locais nas portas comuns com formato OpenAI (`/v1/audio/transcriptions`), como
-  Speaches (`8000`), LocalAI (`8080`), `whisper-server` (`8080`/`8081`) e `whisper-asr-webservice` (`9000`);
-- programas no `PATH` que transcrevem (`whisper-cli`, `whisper-cpp`, `transcribe-cli`, `handy-transcribe`);
-- arquivos de modelo (`.gguf` e `.bin` do whisper.cpp) nas pastas comuns e no cache do Hugging Face.
-
-Cada item já vem com a receita pronta em `recipe`, que pode ser passada direto para `ditando add-model`.
-
-### Formato da receita
-
-Uma receita é um JSON com `name` e um destes modos:
-
-1. **Arquivo de modelo local** (`.gguf` ou `.bin` do whisper.cpp; roda no auxiliar separado `ditando-model`, só quando escolhido):
-
-```json
-{ "name": "Whisper Tiny", "file": "~/models/whisper-tiny-Q4_K_M.gguf" }
+```sh
+git clone https://github.com/TavaresBugs/openditando
+cd openditando
+./install.sh
 ```
 
-2. **Link HTTPS de modelo no Hugging Face** (baixa só o arquivo `.gguf` ou `.bin`, nunca executa nada; links `/blob/` viram `/resolve/`):
+The script builds the engine and the app, installs them in `~/.local/bin`, adds the bar plugin, adds the shortcut to
+your Hyprland bindings (keeping a backup) and restarts the Omarchy shell. If the shell does not answer, the plugin
+files from before are put back. `./install.sh remove` takes it out again.
 
-```json
-{ "name": "Whisper Tiny", "url": "https://huggingface.co/handy-computer/whisper-tiny-gguf/resolve/main/whisper-tiny-Q4_K_M.gguf" }
-```
+Then download a language once: open OpenDitando, go to **Models > TinyASR Languages** and press **Download**. Each
+pack is 30 to 40 MB, plus 7 MB of voice and language detection the first time. After that it works offline: press
+<kbd>Alt</kbd> + <kbd>Space</kbd> and speak.
 
-3. **Programa local** que recebe a gravação (WAV, 16 kHz, mono) em `{audio}`, o idioma em `{language}`, e escreve o texto na saída:
+## Features
 
-```json
-{ "name": "Whisper", "run": "whisper-cli -m ~/ggml-base.bin -f {audio} -l {language} -nt -np" }
-```
+| History and activity | Your words |
+| :--- | :--- |
+| ![Home page: words dictated in the last 12 months, a year heatmap and the history with search](docs/images/home.png) | ![Words page: names and terms with what the model tends to hear instead](docs/images/words.png) |
+| **Models** | **Settings** |
+| ![Models page: TinyASR in use, another local model, a local server found on the computer and a field to add one](docs/images/models.png) | ![Settings page: balloon position, language, window buttons, microphone, shortcut and history](docs/images/settings.png) |
 
-4. **Servidor no padrão `/v1/audio/transcriptions` da OpenAI** (`model` e `key` são opcionais; se `run` já tiver caminho, como `/inference`, ele é mantido):
+## How to use
 
-```json
-{ "name": "Meu servidor", "run": "http://localhost:8000", "model": "whisper-1", "key": "" }
-```
+The shortcut can be changed in **Settings**. The window and the bar panel are in English or Portuguese (Brazil).
 
-Para adicionar pela linha de comando: `ditando add-model < receita.json` (e `ditando models` / `ditando remove-model ID`).
+| Key or command | Does |
+| :--- | :--- |
+| <kbd>Alt</kbd> + <kbd>Space</kbd> | Starts dictating; again, stops and writes |
+| <kbd>Enter</kbd> or the orange button | Stops and writes |
+| <kbd>Esc</kbd> or ✕ | Discards everything |
+| Broom button | Click erases the last phrase, holding it for 1 second erases all. Recording goes on |
+| `omarchy-shell ditando toggle` | Same as the shortcut. Also `start`, `stop`, `erase`, `eraseAll`, `cancel`, `state`, `window` |
+| `openditando settings` | Opens the window on a page: `home`, `words`, `models`, `settings` |
+| `ditando download tinyasr-en-es-it-pt` | Downloads a language pack from the terminal (`ditando packs` lists them) |
+| `ditando find-models` | Lists models and local servers already on this computer |
 
-- O modelo escolhido escreve o texto final. O texto ao vivo continua sendo do TinyASR.
-- Se o arquivo não puder ser lido, o programa faltar ou o servidor estiver desligado, o TinyASR escreve a frase e o balão avisa o motivo.
-- Fora deste computador, a voz vai pela internet, e o painel mostra isso.
+A pause of about one second ends a phrase. With more than one language enabled, each phrase is written in the language
+it was spoken in.
 
-## Minhas palavras
+[Use another model](docs/models.md) · [Teach it your words](docs/words.md) · [Packaging](packaging/README.md)
 
-Nomes e termos que o modelo escreve errado ficam em `~/.config/ditando/words.json`, ou na página **Palavras** da janela:
+## Footprint
 
-```json
-[{ "word": "Nasdaq" }, { "word": "Fair Value Gap", "heard": ["fair velho garp"] }]
-```
+| What | Measured |
+| :--- | :--- |
+| Engine between dictations | Not running |
+| Engine while listening, English and Portuguese | 66 MB (PSS) |
+| Programs on disk | Engine 4 MB, model helper 5 MB, app 56 MB |
+| Language packs | 38 packs covering 73 languages, 30 to 40 MB each |
 
-O que soa quase igual a `word` é corrigido sozinho; `heard` é para o que fica longe demais. Vale para
-qualquer modelo e também no texto ao vivo.
+Measured on one x86-64 Linux machine with release builds. The memory figure is with the models loaded and silence as
+input; memory while transcribing speech and speed of recognition were not measured.
+
+## Architecture
+
+![The Omarchy plugin and the desktop app run the engine and share files on disk; the engine uses TinyASR packs and an optional model of your own](docs/images/architecture.svg)
+
+| Concern | How | Decision |
+| :--- | :--- | :--- |
+| Idle cost | [The engine starts when you dictate](plugin/Service.qml) | Nothing stays loaded while you are not speaking |
+| Live text | [Words are written as they come, and again at each pause](engine/src/phrases.rs) | You see it hearing you, and the final text uses the whole phrase |
+| Languages | [Each phrase is checked for its language](engine/src/phrases.rs) | A model takes one language at a time, and people mix them |
+| Your own model | [Writes the final text; TinyASR keeps the live one](engine/src/models.rs) | If it fails, you still get your sentence |
+| Keyboard | [The balloon never takes focus](plugin/Balloon.qml) | The text has to go to the window you were in |
+| Shortcut | [Enter and Esc are bound only while listening](hypr/ditando.lua) | The rest of the time they stay yours |
+| Window | [Native Rust app on Rune, drawn with Vulkan](app-rune/src/main.rs) | One binary, no web view |
+
+## License
+
+[MIT](LICENSE). Third-party parts keep their own licenses, listed in [THIRD-PARTY.md](THIRD-PARTY.md): TinyASR
+(Apache-2.0), transcribe.cpp (MIT), Inter (OFL-1.1) and the Liquid Glass recipe (MIT).
