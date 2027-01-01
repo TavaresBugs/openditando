@@ -413,15 +413,24 @@ pub fn ui_setting(key: &str, title: &str, hint: Option<&str>, control: El) -> El
         .child(control)
 }
 
-/// `UiSwitch.qml` — exact 44x26 track, terracotta when checked, 20x20 white thumb with shadow.
+/// `UiSwitch.qml` — exact 44x26 track, terracotta when checked, 20x20 thumb stretching to
+/// 26px while pressed (`liquidglass.onemorethink.dev` Switch docs + `UiSwitch.qml:16-17,69-78`).
+#[allow(clippy::too_many_arguments)]
 pub fn ui_switch<S: 'static>(
     key: impl Into<String>,
     label: impl Into<String>,
     checked: bool,
+    pressed: bool,
     hair: f32,
+    on_pressing: impl Fn(&mut S, bool, &mut Tx) + 'static,
     on_toggle: impl Fn(&mut S) + 'static,
 ) -> El {
-    let thumb_x = if checked { 21.0 } else { 3.0 };
+    let thumb_w = if pressed { 26.0 } else { 20.0 };
+    let thumb_x = if checked {
+        if pressed { 15.0 } else { 21.0 }
+    } else {
+        3.0
+    };
     el().key(key.into())
         .role("switch")
         .label(label)
@@ -435,19 +444,24 @@ pub fn ui_switch<S: 'static>(
             theme::l3()
         })
         .border(hair, theme::shadow_soft())
+        .on_pressing_change(on_pressing)
         .on_press(on_toggle)
         .child(
-            el().size(20.0, 20.0)
+            el().key("sw-shadow")
+                .size(thumb_w, 20.0)
                 .radius(10.0)
                 .fill(theme::shadow_thumb())
                 .absolute(thumb_x, 4.0)
+                .reflow_motion(theme::spring_press_up())
                 .a11y_hidden(),
         )
         .child(
-            el().size(20.0, 20.0)
+            el().key("sw-thumb")
+                .size(thumb_w, 20.0)
                 .radius(10.0)
                 .fill(Color::WHITE)
                 .absolute(thumb_x, 3.0)
+                .reflow_motion(theme::spring_press_up())
                 .a11y_hidden(),
         )
 }
@@ -1228,17 +1242,233 @@ pub fn ui_tip_persistent(text_str: String, x: f32, y: f32, visible: bool, hair: 
         .a11y_hidden()
 }
 
-/// `UiSelect.qml` trigger — exact 210x34 capsule, leading icon, `chevronDown`, curved SDF rim.
+/// `GlassActionButton` ("merge" droplet) from `liquidglass.onemorethink.dev/docs/action-button`:
+/// At rest, the leading icon floats beside the capsule as a separate circular glass droplet.
+/// When pressed or active (`merged = true`, e.g. copied / busy), the droplet smoothly glides and
+/// melts into the main capsule with spring motion while revealing the `Check` icon inside.
+#[allow(clippy::too_many_arguments)]
+pub fn ui_action_button_merge<S: 'static>(
+    key: impl Into<String>,
+    label: impl Into<String>,
+    idle_icon: IconName,
+    merged: bool,
+    variant: ButtonVariant,
+    spotlight_pos: Option<(f32, f32)>,
+    scale: f32,
+    on_spot: impl Fn(&mut S, Option<(f32, f32)>) + 'static,
+    on_pressing: impl Fn(&mut S, bool, &mut Tx) + 'static,
+    on_press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let key_str = key.into();
+    let label_str = label.into();
+    let h = theme::CONTROL_HEIGHT;
+    let (bg, fg, fg_hex, top_a, border_a, font) = match variant {
+        ButtonVariant::Main => (
+            theme::main_top(),
+            theme::main_text(),
+            theme::HEX_MAIN_TEXT,
+            0.10,
+            0.032,
+            theme::font_body_semibold(),
+        ),
+        _ => (
+            theme::l2(),
+            theme::text(),
+            theme::HEX_TEXT,
+            0.055,
+            0.022,
+            theme::font_body_medium(),
+        ),
+    };
+    let est_text_w = inter_text_width(&label_str, 13.0, variant == ButtonVariant::Main);
+    let body_w = (est_text_w + if merged { 22.0 + 30.0 } else { 30.0 }).ceil();
+    let drop_size = h;
+    let gap = if merged { 0.0 } else { 6.0 };
+    let total_w = if merged {
+        body_w
+    } else {
+        body_w + gap + drop_size
+    };
+    let drop_x = if merged {
+        body_w - drop_size
+    } else {
+        body_w + gap
+    };
+    let drop_scale = if merged { 0.55 } else { 1.0 };
+    let drop_opacity = if merged { 0.0 } else { 1.0 };
+    let shadow_col = if variant == ButtonVariant::Main {
+        theme::shadow_main()
+    } else {
+        theme::shadow_soft()
+    };
+
+    let on_spot_rc = std::rc::Rc::new(on_spot);
+    let on_move = std::rc::Rc::clone(&on_spot_rc);
+    let on_leave = std::rc::Rc::clone(&on_spot_rc);
+
+    let content = row()
+        .key("act-content")
+        .gap(7.0)
+        .center_y()
+        .child(
+            el().key("act-check-slot")
+                .size(if merged { 16.0 } else { 0.0 }, 16.0)
+                .opacity(if merged { 1.0 } else { 0.0 })
+                .reflow_motion(theme::spring_ui())
+                .center()
+                .child(icon(
+                    IconName::Check,
+                    if variant == ButtonVariant::Main {
+                        fg_hex
+                    } else {
+                        theme::HEX_ACCENT_INK
+                    },
+                    16.0,
+                    scale,
+                ))
+                .a11y_hidden(),
+        )
+        .child(text(label_str.clone()).font(font).color(fg).a11y_hidden());
+
+    let mut body = el()
+        .key("act-body")
+        .absolute(0.0, 0.0)
+        .size(body_w, h)
+        .radius(theme::RADIUS_CAPSULE)
+        .fill(if variant == ButtonVariant::Main {
+            Color::TRANSPARENT
+        } else if merged {
+            theme::accent_soft_bg()
+        } else {
+            bg
+        })
+        .reflow_motion(theme::spring_ui())
+        .center();
+
+    if variant == ButtonVariant::Main {
+        body = body
+            .child(
+                capsule_rim_with_grad(
+                    body_w,
+                    h,
+                    theme::RADIUS_CAPSULE,
+                    top_a,
+                    border_a,
+                    true,
+                    scale,
+                )
+                .key("act-rim"),
+            )
+            .hover_fill(theme::main_hover_top());
+    } else {
+        body = body
+            .child(
+                capsule_rim(body_w, h, theme::RADIUS_CAPSULE, top_a, border_a, scale)
+                    .key("act-rim"),
+            )
+            .hover_fill(if merged {
+                theme::accent().alpha(0.22)
+            } else {
+                theme::l3()
+            });
+    }
+
+    let body = body
+        .child(radial_light_slot(
+            spotlight_pos,
+            theme::RADIUS_CAPSULE,
+            scale,
+        ))
+        .child(content);
+
+    // Floating circular glass droplet (`GlassActionButton` signature gooey merge).
+    let drop_shadow = el()
+        .key("act-drop-shadow")
+        .absolute(drop_x, 2.0)
+        .size(drop_size, drop_size)
+        .radius(drop_size * 0.5)
+        .fill(shadow_col)
+        .opacity(drop_opacity)
+        .scale(drop_scale)
+        .reflow_motion(theme::spring_ui())
+        .scale_motion(theme::spring_ui())
+        .a11y_hidden();
+
+    let droplet = el()
+        .key("act-droplet")
+        .absolute(drop_x, 0.0)
+        .size(drop_size, drop_size)
+        .radius(drop_size * 0.5)
+        .fill(if variant == ButtonVariant::Main {
+            theme::main_top()
+        } else {
+            bg
+        })
+        .opacity(drop_opacity)
+        .scale(drop_scale)
+        .reflow_motion(theme::spring_ui())
+        .scale_motion(theme::spring_ui())
+        .center()
+        .child(capsule_rim(
+            drop_size,
+            drop_size,
+            drop_size * 0.5,
+            top_a,
+            border_a,
+            scale,
+        ))
+        .child(icon(idle_icon, fg_hex, 15.0, scale))
+        .a11y_hidden();
+
+    let body_shadow = el()
+        .key("act-body-shadow")
+        .absolute(0.0, 2.0)
+        .size(body_w, h)
+        .radius(theme::RADIUS_CAPSULE)
+        .fill(shadow_col)
+        .reflow_motion(theme::spring_ui())
+        .a11y_hidden();
+
+    el().key(key_str)
+        .role("button")
+        .label(label_str)
+        .focusable(true)
+        .size(total_w, h)
+        .reflow_motion(theme::spring_ui())
+        .press_scale(0.955)
+        .press_motion(theme::curve_press_down(), theme::spring_press_up())
+        .on_pointer_move_local(move |st: &mut S, ev: PointerEvent, _tx: &mut Tx| {
+            on_move(st, Some((ev.x, ev.y)));
+        })
+        .on_hover_change(move |st: &mut S, inside: bool, _tx: &mut Tx| {
+            if !inside {
+                on_leave(st, None);
+            }
+        })
+        .on_pressing_change(on_pressing)
+        .on_press(on_press)
+        .child(body_shadow)
+        .child(drop_shadow)
+        .child(body)
+        .child(droplet)
+}
+
+/// `UiSelect.qml` trigger — exact 210x34 capsule, leading icon, `chevronDown`, curved SDF rim,
+/// offset `y: +2` shadow, and live pointer-tracking radial spotlight (`radial_light.frag`).
+#[allow(clippy::too_many_arguments)]
 pub fn ui_select_trigger<S: 'static>(
     key: impl Into<String>,
     display_text: impl Into<String>,
     leading: Option<IconName>,
     open: bool,
+    spotlight_pos: Option<(f32, f32)>,
     scale: f32,
+    on_spot: impl Fn(&mut S, Option<(f32, f32)>) + 'static,
     on_toggle: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let text_str = display_text.into();
     let mut inner = row()
+        .key("sel-content")
         .w_full()
         .h_full()
         .pl(if leading.is_some() { 13.0 } else { 14.0 })
@@ -1276,11 +1506,16 @@ pub fn ui_select_trigger<S: 'static>(
         );
 
     let trig_shadow = el()
+        .key("sel-shadow")
         .absolute(0.0, 2.0)
         .size(theme::SELECT_WIDTH, theme::CONTROL_HEIGHT)
         .radius(theme::RADIUS_CAPSULE)
         .fill(theme::shadow_soft())
         .a11y_hidden();
+
+    let on_spot_rc = std::rc::Rc::new(on_spot);
+    let on_move = std::rc::Rc::clone(&on_spot_rc);
+    let on_leave = std::rc::Rc::clone(&on_spot_rc);
 
     let trig = el()
         .key(key.into())
@@ -1293,16 +1528,32 @@ pub fn ui_select_trigger<S: 'static>(
         .hover_fill(theme::l3())
         .press_scale(0.955)
         .press_motion(theme::curve_press_down(), theme::spring_press_up())
+        .on_pointer_move_local(move |st: &mut S, ev: PointerEvent, _tx: &mut Tx| {
+            on_move(st, Some((ev.x, ev.y)));
+        })
+        .on_hover_change(move |st: &mut S, inside: bool, _tx: &mut Tx| {
+            if !inside {
+                on_leave(st, None);
+            }
+        })
         .on_press(on_toggle)
-        .child(inner)
-        .child(capsule_rim(
-            theme::SELECT_WIDTH,
-            theme::CONTROL_HEIGHT,
+        .child(radial_light_slot(
+            spotlight_pos,
             theme::RADIUS_CAPSULE,
-            0.055,
-            0.022,
             scale,
-        ));
+        ))
+        .child(inner)
+        .child(
+            capsule_rim(
+                theme::SELECT_WIDTH,
+                theme::CONTROL_HEIGHT,
+                theme::RADIUS_CAPSULE,
+                0.055,
+                0.022,
+                scale,
+            )
+            .key("sel-rim"),
+        );
 
     el().size(theme::SELECT_WIDTH, theme::CONTROL_HEIGHT)
         .child(trig_shadow)
@@ -1530,8 +1781,8 @@ pub fn ui_search<S: 'static>(
         .child(bar)
 }
 
-/// `UiField.qml` (action variant) — exact 46px long capsule with embedded `main` button inside
-/// and `Enter` submit / `Escape` cancel support.
+/// `UiField.qml` (action variant) — exact 46px long capsule with focus halo, border focus,
+/// embedded `main` button inside, and `Enter` submit / `Escape` cancel support.
 #[allow(clippy::too_many_arguments)]
 pub fn ui_action_field<S: 'static>(
     key: impl Into<String>,
@@ -1539,10 +1790,12 @@ pub fn ui_action_field<S: 'static>(
     placeholder: String,
     action_label: String,
     action_enabled: bool,
+    focused: bool,
     k: &Kit,
     scale: f32,
     hair: f32,
     on_edit: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static,
+    on_focus: impl Fn(&mut S, bool, &mut Tx) + 'static,
     on_action: impl Fn(&mut S) + Clone + 'static,
     on_escape: impl Fn(&mut S) + 'static,
 ) -> El {
@@ -1569,14 +1822,27 @@ pub fn ui_action_field<S: 'static>(
         .key(format!("{key_str}-input"));
 
     let mut row_el = row()
+        .key(key_str.clone())
         .w_full()
         .h(theme::FIELD_ACTION_HEIGHT)
         .pl(17.0)
         .pr(6.0)
         .gap(8.0)
         .radius(theme::RADIUS_FIELD)
-        .fill(theme::l2())
-        .border(hair, theme::rim_subtle())
+        .fill(if focused {
+            theme::field_bg_focus()
+        } else {
+            theme::l2()
+        })
+        .border(
+            hair,
+            if focused {
+                theme::field_border_focus()
+            } else {
+                theme::rim_subtle()
+            },
+        )
+        .on_focus_within_change(on_focus)
         .center_y()
         .child(el().grow(1.0).min_w(0.0).child(input));
 
@@ -1590,7 +1856,20 @@ pub fn ui_action_field<S: 'static>(
             on_action,
         ));
     }
-    row_el
+
+    el().w_full()
+        .h(theme::FIELD_ACTION_HEIGHT)
+        .child(
+            el().key("field-halo")
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h(theme::FIELD_ACTION_HEIGHT)
+                .radius(theme::RADIUS_FIELD)
+                .shadow(0.0, 4.0, theme::focus_halo())
+                .opacity(if focused { 1.0 } else { 0.0 })
+                .a11y_hidden(),
+        )
+        .child(row_el)
 }
 
 /// `KeyCaps.qml` — exact 20px / 26px chips with radius 7 / 9.
@@ -1623,18 +1902,21 @@ pub fn ui_keycaps(keys: &[String], large: bool) -> El {
 }
 
 /// `ShortcutControl.qml` — soft `UiButton` containing `KeyCaps` + 14px `edit` pencil SVG icon
-/// + optional transient feedback label (`Atalho salvo` / `Não foi possível aplicar`).
-/// Keeps showing the current `KeyCaps` while `recording == true` (matching `ShortcutControl.qml:120-137`).
+/// + optional transient feedback label (`Atalho salvo` / `Não foi possível aplicar`),
+/// plus live pointer-tracking radial spotlight (`radial_light.frag`).
+#[allow(clippy::too_many_arguments)]
 pub fn ui_shortcut_control_with_feedback<S: 'static>(
     key: impl Into<String>,
     labels: &[String],
     recording: bool,
     feedback: &str,
     feedback_error: bool,
+    spotlight_pos: Option<(f32, f32)>,
     scale: f32,
+    on_spot: impl Fn(&mut S, Option<(f32, f32)>) + 'static,
     on_press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let mut inner = row().gap(8.0).center_y();
+    let mut inner = row().key("sc-content").gap(8.0).center_y();
     let est_w = if labels.is_empty() {
         let empty = "Sem Atalho";
         inner = inner.child(
@@ -1664,11 +1946,16 @@ pub fn ui_shortcut_control_with_feedback<S: 'static>(
     ));
 
     let sc_shadow = el()
+        .key("sc-shadow")
         .absolute(0.0, 2.0)
         .size(est_w, theme::CONTROL_HEIGHT)
         .radius(theme::RADIUS_CAPSULE)
         .fill(theme::shadow_soft())
         .a11y_hidden();
+
+    let on_spot_rc = std::rc::Rc::new(on_spot);
+    let on_move = std::rc::Rc::clone(&on_spot_rc);
+    let on_leave = std::rc::Rc::clone(&on_spot_rc);
 
     let btn = el()
         .size(est_w, theme::CONTROL_HEIGHT)
@@ -1685,16 +1972,32 @@ pub fn ui_shortcut_control_with_feedback<S: 'static>(
                 .press_scale(0.955)
                 .press_motion(theme::curve_press_down(), theme::spring_press_up())
                 .center()
+                .on_pointer_move_local(move |st: &mut S, ev: PointerEvent, _tx: &mut Tx| {
+                    on_move(st, Some((ev.x, ev.y)));
+                })
+                .on_hover_change(move |st: &mut S, inside: bool, _tx: &mut Tx| {
+                    if !inside {
+                        on_leave(st, None);
+                    }
+                })
                 .on_press(on_press)
-                .child(inner)
-                .child(capsule_rim(
-                    est_w,
-                    theme::CONTROL_HEIGHT,
+                .child(radial_light_slot(
+                    spotlight_pos,
                     theme::RADIUS_CAPSULE,
-                    0.055,
-                    0.022,
                     scale,
-                )),
+                ))
+                .child(inner)
+                .child(
+                    capsule_rim(
+                        est_w,
+                        theme::CONTROL_HEIGHT,
+                        theme::RADIUS_CAPSULE,
+                        0.055,
+                        0.022,
+                        scale,
+                    )
+                    .key("sc-rim"),
+                ),
         );
 
     if feedback.is_empty() {

@@ -15,8 +15,8 @@ use crate::app::AppState;
 use crate::logic;
 use crate::theme;
 use crate::ui::controls::{
-    self, ButtonVariant, ui_action_field, ui_button, ui_button_with_icon, ui_card,
-    ui_confirm_icon_button, ui_download_bar, ui_download_capsule, ui_search, ui_setting, ui_switch,
+    self, ButtonVariant, ui_action_field, ui_button_spot, ui_card, ui_confirm_icon_button,
+    ui_download_bar, ui_download_capsule, ui_search, ui_setting, ui_switch,
 };
 use crate::ui::icons::{IconName, icon};
 
@@ -36,6 +36,7 @@ fn plain_capsule_field<S: 'static>(
     key: &str,
     edit: &rune::TextEdit,
     placeholder: String,
+    secure: bool,
     k: &Kit,
     hair: f32,
     on_edit: impl for<'a> Fn(&'a mut S) -> &'a mut rune::TextEdit + 'static,
@@ -43,9 +44,11 @@ fn plain_capsule_field<S: 'static>(
 ) -> El {
     let mut input_kit = k.clone();
     input_kit.c.bg_base = rune::Color::TRANSPARENT;
-    let input = TextInput::new(edit)
-        .plain()
-        .placeholder(placeholder)
+    let mut input_builder = TextInput::new(edit).plain().placeholder(placeholder);
+    if secure {
+        input_builder = input_builder.secure();
+    }
+    let input = input_builder
         .on_edit(on_edit)
         .on_key_preview(move |st: &mut S, ev: &KeyEvent, _tx: &mut Tx| {
             if ev.key == Key::Enter {
@@ -112,13 +115,16 @@ pub fn view(s: &AppState, win_w: f32, k: &Kit, scale: f32, hair: f32) -> El {
             if tiny_active {
                 in_use_label(t("inUse"), scale)
             } else {
-                ui_button(
+                ui_button_spot(
                     "use-tinyasr",
                     t("use"),
+                    None,
                     ButtonVariant::Soft,
                     true,
+                    s.spot_for("use-tinyasr"),
                     scale,
-                    |st: &mut AppState| {
+                    |st: &mut AppState, pos| st.set_spot("use-tinyasr", pos),
+                    |st: &mut AppState, _tx: &mut Tx| {
                         let _ = st.service.update_settings(|cfg| cfg.model.clear());
                     },
                 )
@@ -199,6 +205,9 @@ pub fn view(s: &AppState, win_w: f32, k: &Kit, scale: f32, hair: f32) -> El {
         } else {
             for item in inst_langs {
                 let code_cb = item.code.clone();
+                let sw_key = format!("lang-switch-{}", item.code);
+                let sw_press_key = sw_key.clone();
+                let sw_pressed = s.is_switch_pressed(&sw_key);
                 tiny_rows.push(
                     row()
                         .key(format!("lang-row-{}", item.code))
@@ -215,10 +224,14 @@ pub fn view(s: &AppState, win_w: f32, k: &Kit, scale: f32, hair: f32) -> El {
                                 .min_w(0.0),
                         )
                         .child(ui_switch(
-                            format!("lang-switch-{}", item.code),
+                            sw_key,
                             item.label,
                             item.on,
+                            sw_pressed,
                             hair,
+                            move |st: &mut AppState, p, _tx| {
+                                st.set_switch_pressed(&sw_press_key, p);
+                            },
                             move |st: &mut AppState| {
                                 let on =
                                     st.service.settings.languages.iter().any(|l| l == &code_cb);
@@ -442,13 +455,18 @@ pub fn view(s: &AppState, win_w: f32, k: &Kit, scale: f32, hair: f32) -> El {
                 if picked {
                     actions = actions.child(in_use_label(t("inUse"), scale));
                 } else {
-                    actions = actions.child(ui_button(
-                        format!("use-{}", m.id),
+                    let btn_key = format!("use-{}", m.id);
+                    let btn_spot_key = btn_key.clone();
+                    actions = actions.child(ui_button_spot(
+                        btn_key.clone(),
                         t("use"),
+                        None,
                         ButtonVariant::Soft,
                         true,
+                        s.spot_for(&btn_key),
                         scale,
-                        move |st: &mut AppState| {
+                        move |st: &mut AppState, pos| st.set_spot(&btn_spot_key, pos),
+                        move |st: &mut AppState, _tx: &mut Tx| {
                             let id = id_use.clone();
                             let _ = st.service.update_settings(|cfg| cfg.model = id.clone());
                         },
@@ -497,17 +515,23 @@ pub fn view(s: &AppState, win_w: f32, k: &Kit, scale: f32, hair: f32) -> El {
                     } else {
                         Some(&detail)
                     },
-                    ui_button_with_icon(
-                        format!("add-found-{idx}"),
-                        t("form.save"),
-                        Some(IconName::Plus),
-                        ButtonVariant::Soft,
-                        !s.service.adding_model,
-                        scale,
-                        move |st: &mut AppState| {
-                            let _ = st.service.start_add_model_recipe(recipe.clone());
-                        },
-                    ),
+                    {
+                        let btn_key = format!("add-found-{idx}");
+                        let btn_spot_key = btn_key.clone();
+                        ui_button_spot(
+                            btn_key.clone(),
+                            t("form.save"),
+                            Some(IconName::Plus),
+                            ButtonVariant::Soft,
+                            !s.service.adding_model,
+                            s.spot_for(&btn_key),
+                            scale,
+                            move |st: &mut AppState, pos| st.set_spot(&btn_spot_key, pos),
+                            move |st: &mut AppState, _tx: &mut Tx| {
+                                let _ = st.service.start_add_model_recipe(recipe.clone());
+                            },
+                        )
+                    },
                 )
             })
             .collect();
@@ -537,12 +561,20 @@ pub fn view(s: &AppState, win_w: f32, k: &Kit, scale: f32, hair: f32) -> El {
             t("form.save")
         },
         can_add,
+        s.focused_field.as_deref() == Some("model-target-input"),
         k,
         scale,
         hair,
         |st: &mut AppState| {
             st.copied_agent_prompt = false;
             &mut st.model_target_input
+        },
+        |st: &mut AppState, focused, _tx| {
+            if focused {
+                st.focused_field = Some("model-target-input".into());
+            } else if st.focused_field.as_deref() == Some("model-target-input") {
+                st.focused_field = None;
+            }
         },
         submit_model_recipe,
         |st: &mut AppState| {
@@ -576,29 +608,25 @@ pub fn view(s: &AppState, win_w: f32, k: &Kit, scale: f32, hair: f32) -> El {
         t("form.copyAgentPrompt")
     };
 
-    let copy_btn = controls::ui_button_spot(
+    let copy_btn = controls::ui_action_button_merge(
         "copy-agent-prompt",
         copy_label,
-        Some(if s.copied_agent_prompt {
-            IconName::Check
-        } else {
-            IconName::Copy
-        }),
+        IconName::Copy,
+        s.copied_agent_prompt || s.pressed_action_btn,
         if hf_page {
             ButtonVariant::Main
         } else {
             ButtonVariant::Soft
         },
-        true,
-        s.spotlight
-            .as_ref()
-            .filter(|(k, _, _)| k == "copy-agent-prompt")
-            .map(|(_, x, y)| (*x, *y)),
+        s.spot_for("copy-agent-prompt"),
         scale,
-        |st: &mut AppState, pos| {
-            st.spotlight = pos.map(|(x, y)| ("copy-agent-prompt".into(), x, y));
+        |st: &mut AppState, pos| st.set_spot("copy-agent-prompt", pos),
+        |st: &mut AppState, pressed, tx| {
+            tx.motion(theme::spring_ui());
+            st.pressed_action_btn = pressed;
         },
         |st: &mut AppState, tx: &mut Tx| {
+            tx.motion(theme::spring_ui());
             let t_fn = |key: &str| st.tr.t(key);
             let prompt = logic::build_agent_model_prompt(
                 &st.model_target_input.text,
@@ -644,6 +672,7 @@ pub fn view(s: &AppState, win_w: f32, k: &Kit, scale: f32, hair: f32) -> El {
             "model-name-input",
             &s.model_name_input,
             t("form.name"),
+            false,
             k,
             hair,
             |st: &mut AppState| &mut st.model_name_input,
@@ -657,6 +686,7 @@ pub fn view(s: &AppState, win_w: f32, k: &Kit, scale: f32, hair: f32) -> El {
                 "model-field-input",
                 &s.model_field_input,
                 t("form.model"),
+                false,
                 k,
                 hair,
                 |st: &mut AppState| &mut st.model_field_input,
@@ -667,6 +697,7 @@ pub fn view(s: &AppState, win_w: f32, k: &Kit, scale: f32, hair: f32) -> El {
                 "model-key-input",
                 &s.model_key_input,
                 t("form.key"),
+                true,
                 k,
                 hair,
                 |st: &mut AppState| &mut st.model_key_input,

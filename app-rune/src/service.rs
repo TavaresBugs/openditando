@@ -311,7 +311,7 @@ impl AppService {
         };
         let engine_path = desktop::engine_path();
 
-        Self {
+        let mut svc = Self {
             paths,
             settings,
             words,
@@ -357,7 +357,9 @@ impl AppService {
             removal_proc: ProcessRunner::default(),
             mic_rx: None,
             mic_inflight: Arc::new(Mutex::new(false)),
-        }
+        };
+        svc.maybe_backfill_days();
+        svc
     }
 
     pub fn set_waker(&mut self, wake: WakeFn) {
@@ -684,11 +686,42 @@ impl AppService {
             .unwrap_or(0);
         let loaded = parse_history(&read_file_content(&self.paths.history).0);
         let pruned = logic::prune_history(&loaded, &self.settings.history_retention, now_ms);
+        if pruned.len() != loaded.len() {
+            let retention = self.settings.history_retention.clone();
+            let _ = update_atomic(&self.paths.history, true, |fresh_raw| {
+                let fresh = parse_history(fresh_raw);
+                let fresh_pruned = logic::prune_history(&fresh, &retention, now_ms);
+                if fresh_pruned.len() == fresh.len() {
+                    return None;
+                }
+                serde_json::to_string(&fresh_pruned).ok()
+            });
+        }
         self.history = pruned;
+        self.maybe_backfill_days();
     }
 
     pub fn reload_days(&mut self) {
         self.days = parse_days(&read_file_content(&self.paths.days).0);
+        self.maybe_backfill_days();
+    }
+
+    /// Matches `AppService.qml:175-183`: if `days.json` is missing/empty while `history.json`
+    /// has entries, rebuild `days.json` atomically so the year heatmap never stays blank.
+    pub fn maybe_backfill_days(&mut self) {
+        let (raw, exists) = read_file_content(&self.paths.days);
+        if exists && !raw.trim().is_empty() && !self.days.is_empty() {
+            return;
+        }
+        if self.history.is_empty() {
+            return;
+        }
+        let built = logic::days_from_history(&self.history);
+        if let Ok(json) = serde_json::to_string(&built) {
+            if watched_file::write_atomic(&self.paths.days, &json, false).is_ok() {
+                self.days = built;
+            }
+        }
     }
 
     pub fn reload_models(&mut self) {
@@ -1116,18 +1149,23 @@ impl AppService {
 
         for ev in self.binds_proc.poll() {
             if let ProcessEvent::Finished {
-                exit_code: 0,
-                crashed: false,
+                exit_code,
+                crashed,
                 output,
             } = ev
             {
-                if let Ok(parsed) = serde_json::from_str::<Vec<Value>>(&output) {
-                    self.binds = parsed;
-                    let from_binds = logic::shortcut_keys_from_binds(&self.binds);
-                    if !from_binds.is_empty() {
+                if exit_code == 0 && !crashed {
+                    if let Ok(parsed) = serde_json::from_str::<Vec<Value>>(&output) {
+                        self.binds = parsed;
+                        let from_binds = logic::shortcut_keys_from_binds(&self.binds);
                         self.shortcut_keys = from_binds;
+                    } else {
+                        self.binds.clear();
+                        self.shortcut_keys.clear();
                     }
                     outcome.changed = true;
+                } else {
+                    self.binds.clear();
                 }
                 if let Some(pending) = self.pending_shortcut_keys.clone() {
                     if !logic::equal_shortcut_keys(&self.shortcut_keys, &pending) {
@@ -1346,27 +1384,57 @@ impl AppService {
             return Ok(());
         }
         let heard = logic::parse_heard(heard_csv);
-        let mut next: Vec<WordEntry> = self
-            .words
-            .iter()
-            .filter(|w| before.is_none_or(|b| w.word != b) && !w.word.eq_ignore_ascii_case(clean))
-            .cloned()
-            .collect();
-        next.push(WordEntry {
-            word: clean.to_owned(),
-            heard,
-        });
-        next.sort_by(|a, b| a.word.to_lowercase().cmp(&b.word.to_lowercase()));
-        self.save_words(next)
+        let before_owned = before.map(str::to_owned);
+        let clean_owned = clean.to_owned();
+        let mut next = self.words.clone();
+        let res = update_atomic(&self.paths.words, false, |raw| {
+            let mut list: Vec<WordEntry> = parse_words(raw)
+                .into_iter()
+                .filter(|w| {
+                    before_owned.as_deref().is_none_or(|b| w.word != b)
+                        && !w.word.eq_ignore_ascii_case(&clean_owned)
+                })
+                .collect();
+            list.push(WordEntry {
+                word: clean_owned.clone(),
+                heard: heard.clone(),
+            });
+            list.sort_by(|a, b| a.word.to_lowercase().cmp(&b.word.to_lowercase()));
+            next = list.clone();
+            serde_json::to_string_pretty(&list)
+                .ok()
+                .map(|s| format!("{s}\n"))
+        })?;
+        if res.is_some() {
+            self.words = next;
+        }
+        Ok(())
     }
 
     pub fn remove_word(&mut self, index: usize) -> std::io::Result<()> {
-        if index >= self.words.len() {
+        let Some(target_word) = self.words.get(index).map(|w| w.word.clone()) else {
             return Ok(());
-        }
+        };
         let mut next = self.words.clone();
-        next.remove(index);
-        self.save_words(next)
+        let res = update_atomic(&self.paths.words, false, |raw| {
+            let list = parse_words(raw);
+            let filtered: Vec<WordEntry> = list
+                .iter()
+                .filter(|w| w.word != target_word)
+                .cloned()
+                .collect();
+            if filtered.len() == list.len() {
+                return None;
+            }
+            next = filtered.clone();
+            serde_json::to_string_pretty(&filtered)
+                .ok()
+                .map(|s| format!("{s}\n"))
+        })?;
+        if res.is_some() {
+            self.words = next;
+        }
+        Ok(())
     }
 
     pub fn clear_history(&mut self) -> std::io::Result<()> {

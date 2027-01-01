@@ -159,6 +159,21 @@ mod tests {
     }
 
     #[test]
+    fn parses_pipewire_airpods_bluez_source() {
+        let json = br#"[
+            {"type":"PipeWire:Interface:Node","info":{"props":{"media.class":"Audio/Source","node.name":"bluez_input.14:28:76:9A:9B:44","node.description":"AirPods Pro de Jhon"}}}
+        ]"#;
+        let list = parse_pw_dump_json(json);
+        assert_eq!(
+            list,
+            vec![Microphone {
+                name: "bluez_input.14:28:76:9A:9B:44".into(),
+                description: "AirPods Pro de Jhon".into()
+            }]
+        );
+    }
+
+    #[test]
     fn parses_pactl_and_skips_monitors() {
         let json = br#"[
             {"name":"alsa_output.monitor","description":"Monitor","properties":{"device.class":"monitor"}},

@@ -99,6 +99,28 @@ pub struct WordEntry {
     pub heard: Vec<String>,
 }
 
+/// Verbatim port of `daysFromHistory` in `app/ui/Logic.js:114-131` for `maybe_backfill_days()`.
+pub fn days_from_history(history: &[HistoryEntry]) -> BTreeMap<String, DayStats> {
+    let mut days: BTreeMap<String, DayStats> = BTreeMap::new();
+    for entry in history {
+        let key = local_day_key(entry.at);
+        if key.is_empty() {
+            continue;
+        }
+        let words = count_words(&entry.text);
+        let slot = days.entry(key).or_default();
+        slot.count += 1;
+        slot.words += words;
+        if let Some(secs) = entry.seconds {
+            if secs.is_finite() && secs > 0.0 {
+                slot.seconds = ((slot.seconds + secs) * 10.0).round() / 10.0;
+                slot.timed += words;
+            }
+        }
+    }
+    days
+}
+
 /// Replace Qt-style `%1`, `%2`, `%3` placeholders sequentially.
 pub fn arg_fmt(template: &str, args: &[&str]) -> String {
     let mut out = template.to_owned();

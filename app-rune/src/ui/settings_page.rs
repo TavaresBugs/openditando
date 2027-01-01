@@ -22,7 +22,9 @@ pub fn view(s: &AppState, win_w: f32, scale: f32, hair: f32, overlays: &mut Vec<
         "on-switch",
         t("dictationActive"),
         s.service.settings.on,
+        s.is_switch_pressed("on-switch"),
         hair,
+        |st: &mut AppState, p, _tx| st.set_switch_pressed("on-switch", p),
         |st: &mut AppState| {
             let next = !st.service.settings.on;
             let _ = st.service.update_settings(|cfg| cfg.on = next);
@@ -33,7 +35,9 @@ pub fn view(s: &AppState, win_w: f32, scale: f32, hair: f32, overlays: &mut Vec<
         "live-switch",
         t("live"),
         s.service.settings.live,
+        s.is_switch_pressed("live-switch"),
         hair,
+        |st: &mut AppState, p, _tx| st.set_switch_pressed("live-switch", p),
         |st: &mut AppState| {
             let next = !st.service.settings.live;
             let _ = st.service.update_settings(|cfg| cfg.live = next);
@@ -73,11 +77,17 @@ pub fn view(s: &AppState, win_w: f32, scale: f32, hair: f32, overlays: &mut Vec<
         current_mic_label,
         Some(IconName::Mic),
         s.settings_mic_menu_open,
+        s.spot_for("settings-mic-select"),
         scale,
+        |st: &mut AppState, pos| st.set_spot("settings-mic-select", pos),
         |st: &mut AppState, tx: &mut Tx| {
             tx.instant();
-            st.settings_mic_menu_open = !st.settings_mic_menu_open;
+            let next = !st.settings_mic_menu_open;
+            st.settings_mic_menu_open = next;
             st.settings_ret_menu_open = false;
+            if next && !st.is_demo {
+                st.service.refresh_microphones_async();
+            }
         },
     );
 
@@ -94,7 +104,9 @@ pub fn view(s: &AppState, win_w: f32, scale: f32, hair: f32, overlays: &mut Vec<
         s.recording_shortcut && s.shortcut_anchor_key == "shortcut-control",
         &s.shortcut_feedback,
         s.shortcut_feedback_error,
+        s.spot_for("shortcut-control"),
         scale,
+        |st: &mut AppState, pos| st.set_spot("shortcut-control", pos),
         |st: &mut AppState, tx: &mut Tx| {
             tx.instant();
             let next = !st.recording_shortcut;
@@ -113,7 +125,9 @@ pub fn view(s: &AppState, win_w: f32, scale: f32, hair: f32, overlays: &mut Vec<
         "save-history-switch",
         t("saveHistory"),
         s.service.settings.save_history,
+        s.is_switch_pressed("save-history-switch"),
         hair,
+        |st: &mut AppState, p, _tx| st.set_switch_pressed("save-history-switch", p),
         |st: &mut AppState| {
             let next = !st.service.settings.save_history;
             let _ = st.service.update_settings(|cfg| cfg.save_history = next);
@@ -128,7 +142,9 @@ pub fn view(s: &AppState, win_w: f32, scale: f32, hair: f32, overlays: &mut Vec<
         current_ret_label,
         None,
         s.settings_ret_menu_open,
+        s.spot_for("retention-select"),
         scale,
+        |st: &mut AppState, pos| st.set_spot("retention-select", pos),
         |st: &mut AppState, tx: &mut Tx| {
             tx.instant();
             st.settings_ret_menu_open = !st.settings_ret_menu_open;
@@ -137,12 +153,15 @@ pub fn view(s: &AppState, win_w: f32, scale: f32, hair: f32, overlays: &mut Vec<
     );
 
     let can_clear = !s.service.history.is_empty();
-    let clear_btn = controls::ui_button_tx(
+    let clear_btn = controls::ui_button_spot(
         "clear-history-button",
         t("clearHistory"),
+        None,
         ButtonVariant::Soft,
         can_clear,
+        s.spot_for("clear-history-button"),
         scale,
+        |st: &mut AppState, pos| st.set_spot("clear-history-button", pos),
         |st: &mut AppState, tx: &mut Tx| {
             tx.instant();
             st.confirm_clear_history = true;

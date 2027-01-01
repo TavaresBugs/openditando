@@ -10,7 +10,7 @@ use crate::app::AppState;
 use crate::theme;
 use crate::ui::components;
 use crate::ui::controls::{
-    self, ButtonVariant, ui_action_field, ui_button, ui_card, ui_confirm_icon_button,
+    self, ButtonVariant, ui_action_field, ui_button_spot, ui_card, ui_confirm_icon_button,
     ui_icon_button,
 };
 use crate::ui::icons::IconName;
@@ -59,12 +59,20 @@ pub fn view(s: &AppState, win_w: f32, k: &Kit, scale: f32, hair: f32) -> El {
             t("form.save")
         },
         can_save,
+        s.focused_field.as_deref() == Some("word-input"),
         k,
         scale,
         hair,
         |st: &mut AppState| {
             st.word_error.clear();
             &mut st.word_input
+        },
+        |st: &mut AppState, focused, _tx| {
+            if focused {
+                st.focused_field = Some("word-input".into());
+            } else if st.focused_field.as_deref() == Some("word-input") {
+                st.focused_field = None;
+            }
         },
         submit_word,
         reset_form,
@@ -140,13 +148,16 @@ pub fn view(s: &AppState, win_w: f32, k: &Kit, scale: f32, hair: f32) -> El {
                                 .center_y()
                                 .child(heard_input),
                         )
-                        .child(ui_button(
+                        .child(ui_button_spot(
                             "cancel-edit-word",
                             t("cancel"),
+                            None,
                             ButtonVariant::Soft,
                             true,
+                            s.spot_for("cancel-edit-word"),
                             scale,
-                            reset_form,
+                            |st: &mut AppState, pos| st.set_spot("cancel-edit-word", pos),
+                            |st: &mut AppState, _tx: &mut Tx| reset_form(st),
                         )),
                 )
                 .child(

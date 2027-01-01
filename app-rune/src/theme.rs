@@ -289,5 +289,7 @@ pub fn make_kit() -> Kit {
     k.c.text_base = text();
     k.c.text_muted = text_muted();
     k.c.text_faint = text_faint();
+    // Match `UiField.qml:138,151` and `UiSearch.qml:78,86` (`fontSubtitle: 14px`).
+    k.ty.ui_compact = font_subtitle();
     k
 }

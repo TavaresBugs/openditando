@@ -120,6 +120,15 @@ pub struct AppState {
     // Spotlight radial hover light `(button_key, local_x, local_y)`
     pub spotlight: Option<(String, f32, f32)>,
 
+    // Active pressed switch (`UiSwitch.qml` thumb pill stretch `20 -> 26px`)
+    pub pressed_switch: Option<String>,
+
+    // Focused text capsule (`UiField.qml` focus halo + border focus)
+    pub focused_field: Option<String>,
+
+    // Active pressed copy/action button (`GlassActionButton` droplet merge)
+    pub pressed_action_btn: bool,
+
     // Elastic segmented highlight (`UiHighlight` lead/lag "a gota")
     pub seg_from_idx: usize,
     pub seg_to_idx: usize,
@@ -176,7 +185,7 @@ impl AppState {
             model_target_input: TextEdit::default(),
             model_name_input: TextEdit::default(),
             model_field_input: TextEdit::default(),
-            model_key_input: TextEdit::default(),
+            model_key_input: TextEdit::default().secure(),
             copied_agent_prompt: false,
             formats_open: false,
             tinyasr_languages_open: false,
@@ -202,6 +211,9 @@ impl AppState {
             copied_key: None,
             copied_deadline: None,
             spotlight: None,
+            pressed_switch: None,
+            focused_field: None,
+            pressed_action_btn: false,
             seg_from_idx: seg_idx,
             seg_to_idx: seg_idx,
             seg_anim_start: None,
@@ -295,7 +307,7 @@ impl AppState {
                 },
             );
         }
-        service.words = vec![
+        let initial_words = vec![
             WordEntry {
                 word: "OpenDitando".into(),
                 heard: vec!["open ditando".into()],
@@ -309,6 +321,7 @@ impl AppState {
                 heard: vec!["fair velho garp".into()],
             },
         ];
+        let _ = service.save_words(initial_words);
         service.models = if include_extra_model {
             vec![ModelInfo {
                 id: "whisper-base".into(),
@@ -507,6 +520,36 @@ impl AppState {
         Self::content_width_for(self.window_width)
     }
 
+    pub fn spot_for(&self, key: &str) -> Option<(f32, f32)> {
+        self.spotlight
+            .as_ref()
+            .filter(|(k, _, _)| k == key)
+            .map(|(_, x, y)| (*x, *y))
+    }
+
+    pub fn set_spot(&mut self, key: &str, pos: Option<(f32, f32)>) {
+        match pos {
+            Some((x, y)) => self.spotlight = Some((key.to_owned(), x, y)),
+            None => {
+                if self.spotlight.as_ref().is_some_and(|(k, _, _)| k == key) {
+                    self.spotlight = None;
+                }
+            }
+        }
+    }
+
+    pub fn is_switch_pressed(&self, key: &str) -> bool {
+        self.pressed_switch.as_deref() == Some(key)
+    }
+
+    pub fn set_switch_pressed(&mut self, key: &str, pressed: bool) {
+        if pressed {
+            self.pressed_switch = Some(key.to_owned());
+        } else if self.pressed_switch.as_deref() == Some(key) {
+            self.pressed_switch = None;
+        }
+    }
+
     pub fn arm_confirm_delete(&mut self, key: String, tx: &mut Tx) {
         self.confirm_delete_key = Some(key);
         self.confirm_delete_deadline = Some(self.now_s + 2.4);
@@ -681,6 +724,11 @@ pub fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     for act in activations {
         s.page = Page::from_cli(&act.page);
         s.close_popups(tx);
+        match s.page {
+            Page::Models => s.service.find_models_async(),
+            Page::Home | Page::Settings => s.service.refresh_microphones_async(),
+            Page::Words => {}
+        }
         desktop::focus_window("openditando");
         dirty = true;
     }
@@ -866,7 +914,11 @@ fn nav_item(
             st.confirm_delete_deadline = None;
             st.spotlight = None;
             if !st.is_demo {
-                st.service.refresh_microphones_async();
+                match target {
+                    Page::Models => st.service.find_models_async(),
+                    Page::Home | Page::Settings => st.service.refresh_microphones_async(),
+                    Page::Words => {}
+                }
             }
         });
 

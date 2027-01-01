@@ -14,7 +14,7 @@ use crate::service::pack_matches;
 use crate::theme;
 use crate::ui::components;
 use crate::ui::controls::{
-    self, ButtonVariant, ui_button_with_icon, ui_card, ui_confirm_icon_button, ui_copy_icon_button,
+    self, ButtonVariant, ui_button_spot, ui_card, ui_confirm_icon_button, ui_copy_icon_button,
     ui_download_bar, ui_search, ui_select_trigger, ui_shortcut_control_with_feedback,
 };
 use crate::ui::icons::IconName;
@@ -203,7 +203,9 @@ pub fn view(
         s.recording_shortcut && s.shortcut_anchor_key == "home-shortcut",
         &s.shortcut_feedback,
         s.shortcut_feedback_error,
+        s.spot_for("home-shortcut"),
         scale,
+        |st: &mut AppState, pos| st.set_spot("home-shortcut", pos),
         |st: &mut AppState, tx: &mut Tx| {
             tx.instant();
             let next = !st.recording_shortcut;
@@ -230,10 +232,16 @@ pub fn view(
         current_mic_label,
         Some(IconName::Mic),
         s.home_mic_menu_open,
+        s.spot_for("home-mic-select"),
         scale,
+        |st: &mut AppState, pos| st.set_spot("home-mic-select", pos),
         |st: &mut AppState, tx: &mut Tx| {
             tx.instant();
-            st.home_mic_menu_open = !st.home_mic_menu_open;
+            let next = !st.home_mic_menu_open;
+            st.home_mic_menu_open = next;
+            if next && !st.is_demo {
+                st.service.refresh_microphones_async();
+            }
         },
     );
 
@@ -425,14 +433,16 @@ pub fn view(
                     ),
             );
             if !dl_active && !dl_paused {
-                top = top.child(ui_button_with_icon(
+                top = top.child(ui_button_spot(
                     "first-use-download-btn",
                     t("downloadAndStart"),
                     Some(IconName::Download),
                     ButtonVariant::Main,
                     true,
+                    s.spot_for("first-use-download-btn"),
                     scale,
-                    move |st: &mut AppState| {
+                    |st: &mut AppState, pos| st.set_spot("first-use-download-btn", pos),
+                    move |st: &mut AppState, _tx: &mut Tx| {
                         st.service.start_download(&file_dl, &code_dl);
                     },
                 ));
