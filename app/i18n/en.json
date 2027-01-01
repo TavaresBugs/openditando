@@ -143,6 +143,8 @@
   "uiLanguageSystem": "System",
   "uiLanguagePtBr": "Português (Brasil)",
   "uiLanguageEn": "English",
+  "windowControls": "Window Controls",
+  "windowControlsHint": "Show minimize, maximize, and close buttons in the top bar.",
   "settingsAudioShortcut": "Sound and Shortcut",
   "settingsHistory": "History",
   "dictationActive": "OpenDitando Enabled",

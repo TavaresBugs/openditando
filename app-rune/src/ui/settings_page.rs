@@ -73,6 +73,21 @@ pub fn view(s: &AppState, win_w: f32, scale: f32, hair: f32, overlays: &mut Vec<
         },
     );
 
+    let win_ctrl_switch = ui_switch(
+        "window-controls-switch",
+        t("windowControls"),
+        s.service.settings.show_window_controls,
+        s.is_switch_pressed("window-controls-switch"),
+        hair,
+        |st: &mut AppState, p, _tx| st.set_switch_pressed("window-controls-switch", p),
+        |st: &mut AppState| {
+            let next = !st.service.settings.show_window_controls;
+            let _ = st
+                .service
+                .update_settings(|cfg| cfg.show_window_controls = next);
+        },
+    );
+
     let current_ui_lang =
         crate::platform::i18n::normalize_override(&s.service.settings.ui_language);
     let ui_lang_select = ui_select_trigger(
@@ -436,6 +451,12 @@ pub fn view(s: &AppState, win_w: f32, scale: f32, hair: f32, overlays: &mut Vec<
                     &t("uiLanguage"),
                     Some(&t("uiLanguageHint")),
                     ui_lang_select,
+                ),
+                ui_setting(
+                    "row-window-controls",
+                    &t("windowControls"),
+                    Some(&t("windowControlsHint")),
+                    win_ctrl_switch,
                 ),
             ],
             hair,

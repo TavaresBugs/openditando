@@ -143,6 +143,8 @@
   "uiLanguageSystem": "Sistema",
   "uiLanguagePtBr": "Português (Brasil)",
   "uiLanguageEn": "English",
+  "windowControls": "Controles da Janela",
+  "windowControlsHint": "Mostra os botões minimizar, maximizar e fechar no topo.",
   "settingsAudioShortcut": "Som e Atalho",
   "settingsHistory": "Histórico",
   "dictationActive": "OpenDitando Ligado",

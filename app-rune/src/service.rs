@@ -42,6 +42,8 @@ pub struct AppSettings {
     pub history_retention: String,
     #[serde(default)]
     pub ui_language: String,
+    #[serde(default = "default_show_window_controls")]
+    pub show_window_controls: bool,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -58,6 +60,10 @@ fn default_edge() -> String {
 fn default_retention() -> String {
     "forever".into()
 }
+fn default_show_window_controls() -> bool {
+    // Hyprland/Omarchy already provides window controls/tiling; enable CSD on GNOME & other desktops.
+    std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none()
+}
 
 impl Default for AppSettings {
     fn default() -> Self {
@@ -71,6 +77,7 @@ impl Default for AppSettings {
             save_history: true,
             history_retention: default_retention(),
             ui_language: String::new(),
+            show_window_controls: default_show_window_controls(),
             extra: BTreeMap::new(),
         }
     }

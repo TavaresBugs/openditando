@@ -142,6 +142,10 @@ fn main() {
                 *s = AppState::new_demo_with_options(Page::Settings, false);
                 s.confirm_clear_history = true;
             }),
+            ("settings_csd", |s| {
+                *s = AppState::new_demo_with_options(Page::Settings, false);
+                s.service.settings.show_window_controls = true;
+            }),
         ],
         fonts: &[
             include_bytes!("../../app/ui/fonts/Inter-Regular.ttf"),
@@ -370,5 +374,30 @@ mod tests {
         ));
         assert_eq!(rt.state.service.settings.ui_language, "en");
         assert_eq!(rt.state.tr.t("nav.settings"), "Settings");
+    }
+
+    #[test]
+    fn toggles_custom_window_titlebar_controls() {
+        let mut rt = Runtime::new(
+            AppState::new_demo(Page::Settings),
+            view,
+            (940.0, 680.0),
+            Env::new(true, 1.0),
+        );
+        rt.state.service.settings.show_window_controls = false;
+        rt.frame(0.0);
+        assert!(rt.find("window-titlebar").is_none());
+
+        let (wx, wy) = rt
+            .find("window-controls-switch")
+            .expect("window-controls-switch");
+        rt.pointer_down(wx, wy);
+        rt.pointer_up(wx, wy);
+        rt.frame(0.0);
+        assert!(rt.state.service.settings.show_window_controls);
+        assert!(rt.find("window-titlebar").is_some());
+        assert!(rt.find("win-minimize").is_some());
+        assert!(rt.find("win-maximize").is_some());
+        assert!(rt.find("win-close").is_some());
     }
 }

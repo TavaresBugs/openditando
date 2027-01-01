@@ -25,6 +25,8 @@ pub enum IconName {
     Download,
     Plus,
     Close,
+    Minimize,
+    Maximize,
     Edit,
     Pause,
     Play,
@@ -67,6 +69,8 @@ impl IconName {
             }
             Self::Plus => "<path d='M12 5v14'/><path d='M5 12h14'/>",
             Self::Close => "<path d='M6 6l12 12'/><path d='M18 6L6 18'/>",
+            Self::Minimize => "<path d='M6 12h12'/>",
+            Self::Maximize => "<rect x='5.5' y='5.5' width='13' height='13' rx='2'/>",
             Self::Edit => "<path d='M16.5 4.5l3 3L8 19l-4 1 1-4L16.5 4.5z'/>",
             Self::Pause => "<path d='M9 6v12'/><path d='M15 6v12'/>",
             Self::Play => "<path d='M8 5.5l10 6.5-10 6.5z'/>",

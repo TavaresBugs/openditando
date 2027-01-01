@@ -1447,10 +1447,72 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .child(sidebar)
         .child(main_slot);
 
+    let content = if s.service.settings.show_window_controls {
+        let win_btn = |key: &'static str,
+                       lbl: &'static str,
+                       ico: IconName,
+                       hover_bg: rune::Color,
+                       on_press: fn(&mut AppState, &mut Tx)| {
+            el().key(key)
+                .role("button")
+                .label(lbl)
+                .focusable(false)
+                .size(34.0, 24.0)
+                .radius(7.0)
+                .hover_fill(hover_bg)
+                .center()
+                .on_press(on_press)
+                .child(icon(ico, theme::HEX_TEXT_MUTED, 14.0, scale))
+        };
+        let titlebar = row()
+            .key("window-titlebar")
+            .w_full()
+            .h(32.0)
+            .px(8.0)
+            .gap(2.0)
+            .fill(theme::bg())
+            .center_y()
+            .child(
+                el().key("window-drag-strip")
+                    .grow(1.0)
+                    .h_full()
+                    .window_drag(),
+            )
+            .child(win_btn(
+                "win-minimize",
+                "Minimize",
+                IconName::Minimize,
+                theme::l2(),
+                |_, tx| tx.minimize(),
+            ))
+            .child(win_btn(
+                "win-maximize",
+                "Maximize",
+                IconName::Maximize,
+                theme::l2(),
+                |_, tx| tx.toggle_maximized(),
+            ))
+            .child(win_btn(
+                "win-close",
+                "Close",
+                IconName::Close,
+                rune::Color::srgb(0xe25446).alpha(0.32),
+                |_, tx| tx.close_window(),
+            ));
+
+        col()
+            .w_full()
+            .h_full()
+            .child(titlebar)
+            .child(root_body.grow(1.0).min_h(0.0))
+    } else {
+        root_body
+    };
+
     // Plain stack (instead of `rune_kit::root`) so floating glass overlays mount directly at
     // `opacity: 1.0` without an isolated enter-fade wrapper that starves `effect_backdrop(true)`
     // and causes text behind the popup to bleed through before snapping to glass.
-    let mut shell = el().key("app-shell").w_full().h_full().child(root_body);
+    let mut shell = el().key("app-shell").w_full().h_full().child(content);
     for ov in overlays {
         shell = shell.child(ov);
     }
