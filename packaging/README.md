@@ -15,4 +15,4 @@ Three distribution targets are supported from the same staged layout:
 3. **Debian / Ubuntu (`.deb`) and portable `.AppImage`**
    - Scripts: [deb/build-deb.sh](deb/build-deb.sh) and [appimage/build-appimage.sh](appimage/build-appimage.sh).
    - **Important compatibility note:** binaries compiled on rolling Arch Linux require the host's `glibc` (`2.43` on this dev machine), so distributable `.deb` and `.AppImage` builds **must** be compiled on an older baseline such as `ubuntu-24.04` (`glibc 2.39`) or `ubuntu-22.04` (`glibc 2.35`).
-   - See [../.github/workflows/release.yml](../.github/workflows/release.yml) for the automated CI release workflow (requires switching `app-rune/Cargo.toml` from local `path = ...` Rune dependencies to `git = "https://github.com/anomalyco/rune", rev = "f5a03feb454ef6101b8ddb841319c0da6d119e48"` first).
+   - See [../.github/workflows/release.yml](../.github/workflows/release.yml) for the automated CI release workflow.

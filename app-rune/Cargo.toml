@@ -2,18 +2,17 @@
 name = "openditando-rune"
 version = "0.1.0"
 edition = "2024"
-description = "OpenDitando native desktop app in Rust + Rune (developed alongside original Qt/QML app/)"
+description = "OpenDitando native desktop app in Rust + Rune"
 license = "MIT"
 
 [dependencies]
-# Pinned locally to the evaluated anomalyco/rune checkout (commit f5a03feb454ef6101b8ddb841319c0da6d119e48).
-# When publishing, switch these path entries to git = "https://github.com/anomalyco/rune", rev = "f5a03feb454ef6101b8ddb841319c0da6d119e48".
-rune = { path = "/home/jhontavares/.config/orca/agy-sessions/9080d89cfeae7ce83fc17da964a0f7db/brain/a0585cf5-727a-4ae5-8d45-418c0977677f/scratch/rune/crates/rune", default-features = true, features = ["keys-overlay"] }
-rune-kit = { path = "/home/jhontavares/.config/orca/agy-sessions/9080d89cfeae7ce83fc17da964a0f7db/brain/a0585cf5-727a-4ae5-8d45-418c0977677f/scratch/rune/crates/rune-kit", default-features = false }
-rune-fx = { path = "/home/jhontavares/.config/orca/agy-sessions/9080d89cfeae7ce83fc17da964a0f7db/brain/a0585cf5-727a-4ae5-8d45-418c0977677f/scratch/rune/crates/rune-fx", default-features = false }
-rune-gpu = { path = "/home/jhontavares/.config/orca/agy-sessions/9080d89cfeae7ce83fc17da964a0f7db/brain/a0585cf5-727a-4ae5-8d45-418c0977677f/scratch/rune/crates/rune-gpu", default-features = false }
-rune-motion = { path = "/home/jhontavares/.config/orca/agy-sessions/9080d89cfeae7ce83fc17da964a0f7db/brain/a0585cf5-727a-4ae5-8d45-418c0977677f/scratch/rune/crates/rune-motion" }
-rune-fs-watch = { path = "/home/jhontavares/.config/orca/agy-sessions/9080d89cfeae7ce83fc17da964a0f7db/brain/a0585cf5-727a-4ae5-8d45-418c0977677f/scratch/rune/crates/rune-fs-watch" }
+# Rune is not on crates.io: every crate is pinned to the same commit of its repository.
+rune = { git = "https://github.com/anomalyco/rune", rev = "f5a03feb454ef6101b8ddb841319c0da6d119e48", default-features = true, features = ["keys-overlay"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "f5a03feb454ef6101b8ddb841319c0da6d119e48", default-features = false }
+rune-fx = { git = "https://github.com/anomalyco/rune", rev = "f5a03feb454ef6101b8ddb841319c0da6d119e48", default-features = false }
+rune-gpu = { git = "https://github.com/anomalyco/rune", rev = "f5a03feb454ef6101b8ddb841319c0da6d119e48", default-features = false }
+rune-motion = { git = "https://github.com/anomalyco/rune", rev = "f5a03feb454ef6101b8ddb841319c0da6d119e48" }
+rune-fs-watch = { git = "https://github.com/anomalyco/rune", rev = "f5a03feb454ef6101b8ddb841319c0da6d119e48" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

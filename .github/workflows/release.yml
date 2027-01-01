@@ -27,7 +27,6 @@ jobs:
 
       - name: Build engine and Rune desktop app
         run: |
-          # Note: app-rune/Cargo.toml must reference anomalyco/rune via git rev (not a local path)
           cargo build --release --manifest-path engine/Cargo.toml
           cargo build --release --manifest-path app-rune/Cargo.toml
 
