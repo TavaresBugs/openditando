@@ -305,7 +305,7 @@ pub fn view(s: &AppState, win_w: f32, k: &Kit, scale: f32, hair: f32) -> El {
                 hair,
                 |st: &mut AppState| &mut st.tinyasr_lang_filter,
                 |st: &mut AppState, focused: bool, tx: &mut Tx| {
-                    tx.motion(theme::spring_ui());
+                    tx.motion(theme::spring_search());
                     st.tinyasr_filter_focused = focused;
                 },
                 |st: &mut AppState| st.tinyasr_lang_filter.clear(),

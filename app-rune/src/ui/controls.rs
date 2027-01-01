@@ -1210,9 +1210,8 @@ pub fn ui_download_bar<S: 'static>(
 }
 
 /// `UiTip.qml` — always-mounted floating dark tooltip balloon for the year heatmap.
-/// Keeps a fixed key (`"heatmap-tip"`) and smoothly glides `(x, y)` + fades `opacity`
-/// without triggering an isolated `effect_backdrop` copy on every cell move (which caused
-/// black/blank blur flashes during opacity fade and stutter across cells).
+/// Uses snappy critically-damped `spring_tip()` (`100ms`, zero bounce) so scrubbing across
+/// all 53x7 cells keeps the tooltip tightly locked under the pointer instead of lagging behind.
 pub fn ui_tip_persistent(text_str: String, x: f32, y: f32, visible: bool, hair: f32) -> El {
     let tip_w = (inter_text_width(&text_str, 12.0, false) + 34.0)
         .max(80.0)
@@ -1226,7 +1225,7 @@ pub fn ui_tip_persistent(text_str: String, x: f32, y: f32, visible: bool, hair: 
         .fill(theme::float_tint().alpha(0.95))
         .border(hair, Color::WHITE.alpha(0.09))
         .opacity(if visible { 1.0 } else { 0.0 })
-        .reflow_motion(theme::spring_ui())
+        .reflow_motion(theme::spring_tip())
         .shadow(4.0, 12.0, theme::shadow_main())
         .child(
             el().key("tip-sheen")
@@ -1724,7 +1723,7 @@ pub fn ui_search<S: 'static>(
             .size(24.0, 24.0)
             .radius(12.0)
             .fill(theme::chip_bg())
-            .reflow_motion(theme::spring_ui())
+            .reflow_motion(theme::spring_search())
             .center();
         if has_text {
             chip = chip
@@ -1771,7 +1770,7 @@ pub fn ui_search<S: 'static>(
                 theme::rim_subtle()
             },
         )
-        .reflow_motion(theme::spring_ui())
+        .reflow_motion(theme::spring_search())
         .on_focus_within_change(on_focus)
         .center_y()
         .child(
@@ -1780,8 +1779,8 @@ pub fn ui_search<S: 'static>(
                 .center()
                 .rotate(if focused { -0.1396 } else { 0.0 })
                 .scale(if focused { 1.08 } else { 1.0 })
-                .rotate_motion(theme::spring_ui())
-                .scale_motion(theme::spring_ui())
+                .rotate_motion(theme::spring_search())
+                .scale_motion(theme::spring_search())
                 .child(icon(
                     IconName::Search,
                     if focused {
@@ -1797,7 +1796,8 @@ pub fn ui_search<S: 'static>(
             el().key("search-input-wrap")
                 .grow(1.0)
                 .min_w(0.0)
-                .reflow_motion(theme::spring_ui())
+                .pl(2.0)
+                .reflow_motion(theme::spring_search())
                 .child(input),
         );
 
@@ -1806,14 +1806,14 @@ pub fn ui_search<S: 'static>(
     }
 
     el().size(w, theme::FIELD_HEIGHT)
-        .reflow_motion(theme::spring_ui())
+        .reflow_motion(theme::spring_search())
         .child(
             el().absolute(-4.0, -4.0)
                 .size(w + 8.0, theme::FIELD_HEIGHT + 8.0)
                 .radius((theme::FIELD_HEIGHT + 8.0) * 0.5)
                 .fill(theme::focus_halo())
                 .opacity(if focused { 1.0 } else { 0.0 })
-                .reflow_motion(theme::spring_ui())
+                .reflow_motion(theme::spring_search())
                 .a11y_hidden(),
         )
         .child(bar)

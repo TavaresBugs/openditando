@@ -366,7 +366,7 @@ pub fn view(
         hair,
         |st: &mut AppState| &mut st.search_query,
         |st: &mut AppState, focused: bool, tx: &mut Tx| {
-            tx.motion(theme::spring_ui());
+            tx.motion(theme::spring_search());
             st.search_focused = focused;
         },
         |st: &mut AppState| {

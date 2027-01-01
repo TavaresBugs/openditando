@@ -203,15 +203,30 @@ pub fn ease_out() -> Easing {
 }
 
 pub fn spring_ui() -> Spring {
-    Spring::new(0.42, 0.24)
+    Spring::new(0.28, 0.14)
+}
+
+/// Snappy critically-damped spring for `UiSearch` expand/collapse (`200ms`, zero sluggishness).
+pub fn spring_search() -> Spring {
+    Spring::new(0.20, 0.06)
+}
+
+/// Ultra-responsive critically-damped spring for Heatmap tooltip tracking (`100ms`, 0 overshoot).
+pub fn spring_tip() -> Spring {
+    Spring::new(0.10, 0.0)
+}
+
+/// Crisp hover pop for Heatmap cells (`80ms`, 0 overshoot).
+pub fn spring_cell() -> Spring {
+    Spring::new(0.08, 0.0)
 }
 
 pub fn spring_segment() -> Spring {
-    Spring::new(0.46, 0.22)
+    Spring::new(0.32, 0.18)
 }
 
 pub fn spring_press_up() -> Spring {
-    Spring::new(0.45, 0.26)
+    Spring::new(0.28, 0.22)
 }
 
 pub fn curve_press_down() -> Curve {

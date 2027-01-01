@@ -263,7 +263,7 @@ pub fn heatmap_view<S: 'static>(
                 .fill(level_color(hover_level))
                 .scale(if hover_shown { 1.28 } else { 1.0 })
                 .opacity(if hover_shown { 1.0 } else { 0.0 })
-                .scale_motion(theme::spring_ui())
+                .scale_motion(theme::spring_cell())
                 .a11y_hidden(),
         );
 
