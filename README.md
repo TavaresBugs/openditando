@@ -3,11 +3,15 @@
 Ditado offline para o Omarchy: um balão pequeno mostra a voz e as palavras enquanto você fala, e o
 texto entra onde o cursor está.
 
-- `engine/`: o programa em Rust. Usa o [TinyASR](https://github.com/dkaraush/tinyasr) (Apache-2.0,
-  cópia em `engine/vendor/tinyasr`), só no processador, e só existe enquanto você dita.
-- `app/`: o aplicativo instalável (`openditando`), em C++ e Qt Quick, com histórico, palavras, modelos e configurações.
-- `plugin/`: o balão, o ícone da barra e o painel rápido para o Omarchy.
-- `./install.sh` instala, `./install.sh remove` tira.
+- `engine/`: o motor de reconhecimento de voz em Rust. Usa o [TinyASR](https://github.com/dkaraush/tinyasr) (Apache-2.0,
+  cópia em `engine/vendor/tinyasr`), roda só no processador e só existe enquanto você dita.
+- `app-rune/`: o aplicativo desktop nativo (`openditando`) em **Rust + Rune** (Vulkan/Wayland), com histórico,
+  heatmap responsivo, palavras, modelos, seletor de idioma (`Sistema` / `Português (Brasil)` / `English`, padrão
+  de fábrica `en` fora de `pt-BR`), controles de janela opcionais (CSD `— □ ×`) e configurações.
+- `plugin/`: o balão, o ícone da barra e o painel rápido para o Omarchy (Quickshell/QML, sem symlinks).
+- `shared/`: assets compartilhados (`i18n/`, `fonts/` e `desktop/`).
+- `packaging/`: pacote Arch/Omarchy (`PKGBUILD`), instalador do plugin e scripts `.deb`/`.AppImage`.
+- `./install.sh` compila e instala o motor + app Rune + plugin do Omarchy (`./install.sh remove` remove).
 - `./try.sh` abre só o balão, sem instalar.
 
 No balão: a vassoura apaga a última frase (cada pausa fecha uma) e, segurando 1 segundo, apaga todas; a
