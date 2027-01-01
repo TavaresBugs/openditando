@@ -33,12 +33,11 @@ fi
 
 # Build everything first; only touch installed files once both builds succeed.
 cargo build --release --manifest-path "$here/engine/Cargo.toml"
-cmake -S "$here/app" -B "$here/app/build" -DCMAKE_BUILD_TYPE=Release
-cmake --build "$here/app/build" -j4
+cargo build --release --manifest-path "$here/app-rune/Cargo.toml"
 
 install -Dm755 "$here/engine/target/release/ditando" ~/.local/bin/ditando
 install -Dm755 "$here/engine/target/release/ditando-model" ~/.local/bin/ditando-model
-install -Dm755 "$here/app/build/openditando" ~/.local/bin/openditando
+install -Dm755 "$here/app-rune/target/release/openditando-rune" ~/.local/bin/openditando
 # An open window would stay the old version, and opening it again only brings it to the front.
 if pkill -x openditando; then
   sleep 0.5
@@ -46,9 +45,9 @@ if pkill -x openditando; then
 fi
 
 mkdir -p ~/.local/share/applications
-sed "s|^Exec=openditando|Exec=$HOME/.local/bin/openditando|" "$here/app/share/openditando.desktop" > "$desktop_file"
+sed "s|^Exec=openditando|Exec=$HOME/.local/bin/openditando|" "$here/shared/desktop/openditando.desktop" > "$desktop_file"
 chmod 644 "$desktop_file"
-install -Dm644 "$here/app/share/openditando.svg" "$icon_file"
+install -Dm644 "$here/shared/desktop/openditando.svg" "$icon_file"
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database ~/.local/share/applications || true
 command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t -f ~/.local/share/icons/hicolor || true
 

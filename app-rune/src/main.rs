@@ -148,9 +148,9 @@ fn main() {
             }),
         ],
         fonts: &[
-            include_bytes!("../../app/ui/fonts/Inter-Regular.ttf"),
-            include_bytes!("../../app/ui/fonts/Inter-Medium.ttf"),
-            include_bytes!("../../app/ui/fonts/Inter-SemiBold.ttf"),
+            include_bytes!("../../shared/fonts/Inter-Regular.ttf"),
+            include_bytes!("../../shared/fonts/Inter-Medium.ttf"),
+            include_bytes!("../../shared/fonts/Inter-SemiBold.ttf"),
         ],
         families: ("Inter", "ui-monospace"),
         setup: Some(app::setup),

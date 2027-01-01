@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const EN_JSON: &str = include_str!("../../../app/i18n/en.json");
-const PT_BR_JSON: &str = include_str!("../../../app/i18n/pt-BR.json");
+const EN_JSON: &str = include_str!("../../../shared/i18n/en.json");
+const PT_BR_JSON: &str = include_str!("../../../shared/i18n/pt-BR.json");
 
 pub fn normalize_code(raw: &str) -> String {
     let mut code = raw.trim().replace('_', "-");

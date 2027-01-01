@@ -36,7 +36,7 @@ jobs:
           mkdir -p stage/plugin stage/hypr
           cp app-rune/target/release/openditando-rune stage/
           cp engine/target/release/ditando engine/target/release/ditando-model stage/
-          cp app/share/openditando.desktop app/share/openditando.svg stage/
+          cp shared/desktop/openditando.desktop shared/desktop/openditando.svg stage/
           cp -rL plugin/* stage/plugin/
           cp hypr/ditando.lua stage/hypr/
           cp packaging/omarchy/install-plugin.sh stage/

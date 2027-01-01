@@ -37,9 +37,9 @@ fi
 install -Dm755 "$here/target/release/openditando-rune" "$bin_dst"
 
 mkdir -p "$HOME/.local/share/applications"
-sed "s|^Exec=openditando|Exec=$bin_dst|" "$repo/app/share/openditando.desktop" > "$desktop_file"
+sed "s|^Exec=openditando|Exec=$bin_dst|" "$repo/shared/desktop/openditando.desktop" > "$desktop_file"
 chmod 644 "$desktop_file"
-install -Dm644 "$repo/app/share/openditando.svg" "$icon_file"
+install -Dm644 "$repo/shared/desktop/openditando.svg" "$icon_file"
 
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$HOME/.local/share/applications" || true
 command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t -f "$HOME/.local/share/icons/hicolor" || true
