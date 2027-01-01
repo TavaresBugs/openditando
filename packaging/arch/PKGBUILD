@@ -1,0 +1,42 @@
+# Maintainer: TavaresBugs
+pkgname=openditando-rune-bin
+pkgver=0.1.0.rune.1
+pkgrel=1
+pkgdesc='OpenDitando offline voice dictation (Rust + Rune UI, engine, and Omarchy plugin)'
+arch=('x86_64')
+url='https://github.com/TavaresBugs/openditando'
+license=('MIT')
+provides=('openditando')
+conflicts=('openditando')
+depends=('glibc' 'gcc-libs' 'vulkan-icd-loader' 'wayland' 'pipewire')
+optdepends=(
+  'wl-clipboard: fallback clipboard copy'
+  'hyprland: global shortcut integration and reduced-motion sync'
+  'omarchy: bar widget plugin support'
+)
+install=openditando.install
+options=('!strip' '!debug')
+
+# Local prebuilt staging directory populated by packaging/arch/build-arch.sh
+source=()
+
+package() {
+  local stage="${OPENDITANDO_STAGE:?Set OPENDITANDO_STAGE to staged release folder}"
+
+  install -Dm755 "$stage/openditando-rune" "$pkgdir/usr/bin/openditando"
+  install -Dm755 "$stage/ditando" "$pkgdir/usr/bin/ditando"
+  install -Dm755 "$stage/ditando-model" "$pkgdir/usr/bin/ditando-model"
+
+  install -Dm644 "$stage/openditando.desktop" "$pkgdir/usr/share/applications/openditando.desktop"
+  install -Dm644 "$stage/openditando.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/openditando.svg"
+
+  install -d "$pkgdir/usr/share/openditando/plugin"
+  cp -a "$stage/plugin/." "$pkgdir/usr/share/openditando/plugin/"
+
+  if [[ -f "$stage/hypr/ditando.lua" ]]; then
+    install -Dm644 "$stage/hypr/ditando.lua" "$pkgdir/usr/share/openditando/hypr/ditando.lua"
+  fi
+
+  install -Dm755 "$stage/install-plugin.sh" "$pkgdir/usr/share/openditando/install-plugin.sh"
+  install -Dm644 "$stage/THIRD-PARTY.md" "$pkgdir/usr/share/licenses/$pkgname/THIRD-PARTY.md"
+}

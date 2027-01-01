@@ -13,7 +13,8 @@ Item {
   id: root
 
   readonly property string home: Quickshell.env("HOME")
-  readonly property string engine: Quickshell.env("DITANDO_ENGINE") || home + "/.local/bin/ditando"
+  property string resolvedEngine: Quickshell.env("DITANDO_ENGINE") || ""
+  readonly property string engine: resolvedEngine !== "" ? resolvedEngine : (home + "/.local/bin/ditando")
   readonly property string appBin: Quickshell.env("DITANDO_APP") || home + "/.local/bin/openditando"
   property var shell: null
   property var manifest: null
@@ -384,7 +385,22 @@ Item {
     if (!bindsProc.running) bindsProc.running = true
   }
 
-  Component.onCompleted: refresh()
+  Component.onCompleted: {
+    if (resolvedEngine === "" && !engineLocateProc.running) engineLocateProc.running = true
+    else refresh()
+  }
+
+  Process {
+    id: engineLocateProc
+    command: ["sh", "-c", "for p in \"$HOME/.local/bin/ditando\" /usr/bin/ditando; do [ -x \"$p\" ] && { printf '%s' \"$p\"; exit 0; }; done; command -v ditando || true"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        var found = text.trim()
+        if (found !== "") root.resolvedEngine = found
+      }
+    }
+    onExited: root.refresh()
+  }
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
