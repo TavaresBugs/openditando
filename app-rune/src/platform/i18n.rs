@@ -73,13 +73,23 @@ pub fn normalize_override(raw: &str) -> String {
         return String::new();
     }
     let norm = normalize_code(trimmed);
-    let base = norm.split('-').next().unwrap_or("");
-    if base == "pt" || norm == "pt-BR" {
+    if norm == "pt-BR" {
         "pt-BR".to_owned()
-    } else if base == "en" {
+    } else if norm == "en" || norm.starts_with("en-") {
         "en".to_owned()
     } else {
-        String::new()
+        // Factory default for any non-pt-BR system/override is English.
+        "en".to_owned()
+    }
+}
+
+/// Resolves an effective UI locale with strict factory default:
+/// `pt-BR` stays `pt-BR`; every other locale (including `pt-PT`, `es`, `fr`, empty) becomes `en`.
+pub fn resolve_ui_language(raw: &str) -> String {
+    if normalize_code(raw) == "pt-BR" {
+        "pt-BR".to_owned()
+    } else {
+        "en".to_owned()
     }
 }
 
@@ -112,15 +122,14 @@ impl Translator {
     pub fn for_language(language: String, language_file: PathBuf) -> Self {
         let mut strings: HashMap<String, String> =
             serde_json::from_str(EN_JSON).unwrap_or_default();
-        let norm = normalize_code(&language);
-        let base = norm.split('-').next().unwrap_or("en");
-        if base == "pt" || norm == "pt-BR" {
+        let resolved = resolve_ui_language(&language);
+        if resolved == "pt-BR" {
             if let Ok(overlay) = serde_json::from_str::<HashMap<String, String>>(PT_BR_JSON) {
                 strings.extend(overlay);
             }
         }
         Self {
-            language: norm,
+            language: resolved,
             override_lang: String::new(),
             strings,
             language_file,
@@ -212,6 +221,16 @@ mod tests {
         assert!(tr.reload_with_override(""));
         assert_eq!(tr.language, "pt-BR");
         assert_eq!(tr.t("nav.settings"), "Configurações");
+
+        // Any non-pt-BR locale strictly defaults to English (factory default).
+        for non_pt_br in ["pt-PT", "pt", "es-ES", "fr", "", "invalid"] {
+            let other = Translator::for_language(non_pt_br.into(), PathBuf::from("/nonexistent"));
+            assert_eq!(other.language, "en", "expected en for {non_pt_br}");
+            assert_eq!(other.t("nav.settings"), "Settings");
+        }
+        let br_utf8 = Translator::for_language("pt_BR.UTF-8".into(), PathBuf::from("/nonexistent"));
+        assert_eq!(br_utf8.language, "pt-BR");
+        assert_eq!(br_utf8.t("nav.settings"), "Configurações");
 
         let _ = fs::remove_dir_all(&dir);
     }

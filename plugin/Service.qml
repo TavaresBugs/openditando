@@ -62,15 +62,22 @@ Item {
   function t(key) {
     var _rev = root.langRev
     var code = root.uiLanguage.trim()
-    if (code === "en") {
-      if (root.catalogEn[key] !== undefined) return root.catalogEn[key]
-      return strings.t(key)
-    }
-    if (code === "pt-BR" || code.indexOf("pt") === 0) {
+    if (code === "pt-BR") {
       if (root.catalogPtBr[key] !== undefined) return root.catalogPtBr[key]
       if (root.catalogEn[key] !== undefined) return root.catalogEn[key]
       return strings.t(key)
     }
+    if (code !== "") {
+      // Explicit non-pt-BR override defaults strictly to English.
+      if (root.catalogEn[key] !== undefined) return root.catalogEn[key]
+      return strings.t(key)
+    }
+    // System mode: only pt-BR uses pt-BR catalog; everything else defaults to English.
+    if (strings.language === "pt-BR") {
+      if (root.catalogPtBr[key] !== undefined) return root.catalogPtBr[key]
+      if (root.catalogEn[key] !== undefined) return root.catalogEn[key]
+    }
+    if (root.catalogEn[key] !== undefined) return root.catalogEn[key]
     return strings.t(key)
   }
 

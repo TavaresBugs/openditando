@@ -1,3 +1,4 @@
 target/
 .smgrep/
 build/
+dist/
